@@ -5,6 +5,7 @@ import PackingListPDF from "../components/PackingListPDF";
 import { exportPackingListExcel, fetchClientDetails } from "../lib/packingListExcel";
 import PackingListImportModal from "../components/PackingListImportModal";
 import { goBack } from "../lib/navigateBack";
+import { fetchFreshDocContext } from "../lib/freshDoc";
 
 const emptyRow = () => ({
   _localId: Math.random().toString(36).slice(2),
@@ -75,7 +76,9 @@ export default function PackingListEditorPage() {
         supabase.from("quotations").select("id, quote_number, client_name, project_name, document_type").eq("id", quotationId).single(),
         supabase.from("quotation_items").select("id, item_number, description, quantity, supplier_id, suppliers(name)").eq("quotation_id", quotationId).order("sort_order"),
       ]);
-      setQuotation(quot);
+      // the quotation stores the client's name as text; use the client as it is now
+      const ctx = await fetchFreshDocContext(supabase, quotationId).catch(() => null);
+      setQuotation(ctx ? { ...quot, client_name: ctx.clientName || quot?.client_name, project_name: ctx.projectName || quot?.project_name } : quot);
 
       // so "Import items from quote" can pre-fill color too, not just name/ref/qty
       let colorByQiId = {};

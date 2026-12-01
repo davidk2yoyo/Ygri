@@ -68,7 +68,8 @@ export async function fetchCustomsExtras(supabase, items) {
 
 export async function buildCustomsInvoiceWorkbook(ExcelJS, {
   quotation, items = [], supplierNames, orderLines, clientName, clientDetails, projectName, commissionPct, showCommission, logo = null,
-  readyNumbers = null,   // Set of item_numbers already finished in production (null = unknown)
+  isReady = null,        // (item) => bool: finished in production (see lib/readiness.js)
+  readyNumbers = null,   // legacy: Set of item_numbers already finished in production
   readyOnly = false,     // only those items, totals for just those (same as the quotation Excel)
 }) {
   const currency = quotation?.currency || "USD";
@@ -77,11 +78,10 @@ export async function buildCustomsInvoiceWorkbook(ExcelJS, {
   // A commission that is not shown to the client is folded into the unit prices so the lines still add up to the invoice total.
   const uplift = pct > 0 && !showComm ? 1 + pct / 100 : 1;
 
-  const isReady = (it) => !!(readyNumbers && it.item_number && readyNumbers.has(it.item_number));
-  const showStatus = !!readyNumbers && !readyOnly;
-  const picked = readyOnly ? items.filter(isReady) : items;
+  const ready = isReady || ((it) => !!(readyNumbers && it.item_number && readyNumbers.has(it.item_number)));
+  const picked = readyOnly ? items.filter(ready) : items;
   if (readyOnly && picked.length === 0) throw new Error("Todavía no hay productos listos en producción.");
-  const rows = picked.map(it => ({ ...customsRowFor(it, { supplierNames, orderLines }), ready: isReady(it) }))
+  const rows = picked.map(it => customsRowFor(it, { supplierNames, orderLines }))
     .map(r => ({ ...r, unit: Math.round(r.unit * uplift * 1e6) / 1e6 }));
   const groups = groupBySupplier(rows);
 
@@ -89,7 +89,6 @@ export async function buildCustomsInvoiceWorkbook(ExcelJS, {
     { key: "supplier", label: "PROVEEDOR", width: 20 }, { key: "supplierRef", label: "REF PROVEEDOR", width: 16 }, { key: "clientRef", label: "REF CLIENTE", width: 16 },
     { key: "description", label: "DESCRIPCIÓN", width: 46 }, { key: "color", label: "COLOR", width: 16 }, { key: "brand", label: "MARCA", width: 18 },
     { key: "marking", label: "MARCACIÓN", width: 13 }, { key: "packaging", label: "EMPAQUE", width: 18 },
-    ...(showStatus ? [{ key: "status", label: "PRODUCCIÓN", width: 15 }] : []),
     { key: "qty", label: "CANTIDAD", width: 12 },
     { key: "unit", label: `PRECIO UNIT (${currency})`, width: 16 }, { key: "total", label: `TOTAL (${currency})`, width: 17 },
   ];
@@ -193,14 +192,13 @@ export async function buildCustomsInvoiceWorkbook(ExcelJS, {
       cols.forEach((c, i) => {
         const cell = row.getCell(i + 1);
         if (c.key === "supplier") cell.value = null;
-        else if (c.key === "status") cell.value = x.ready ? "Listo" : "En producción";
         else if (c.key === "qty") { cell.value = x.qty; cell.numFmt = "#,##0"; }
         else if (c.key === "unit") { cell.value = x.unit; cell.numFmt = moneyUnit; }
         else if (c.key === "total") { cell.value = { formula: `${ws.getCell(r, QTY).address}*${ws.getCell(r, UNIT).address}`, result: x.qty * x.unit }; cell.numFmt = money; }
         else cell.value = x[c.key] || null;
-        cell.font = { name: FONT, size: 10, ...(c.key === "status" ? { bold: true, color: { argb: x.ready ? "FF16A34A" : "FF92400E" } } : {}) };
+        cell.font = { name: FONT, size: 10 };
         cell.border = { top: thin, bottom: thin, left: thin, right: thin };
-        cell.alignment = { vertical: "middle", wrapText: c.key === "description", horizontal: ["qty", "unit", "total"].includes(c.key) ? "right" : ["marking", "status"].includes(c.key) ? "center" : "left" };
+        cell.alignment = { vertical: "middle", wrapText: c.key === "description", horizontal: ["qty", "unit", "total"].includes(c.key) ? "right" : c.key === "marking" ? "center" : "left" };
       });
       row.height = Math.max(22, Math.ceil((x.description || "").length / 48) * 15 + 6);
       r++;

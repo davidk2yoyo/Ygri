@@ -6,6 +6,7 @@ import { supabase } from "../supabaseClient";
 import { BANK_DETAILS } from "../lib/companyInfo";
 import { exportQuotationExcel, fetchStaffQuotationExtras } from "../lib/quotationExcel";
 import { exportCustomsInvoiceExcel, fetchCustomsExtras } from "../lib/customsInvoiceExcel";
+import { fetchFreshDocContext, fetchFreshQuotationItems, fetchFreshPayments, fetchReadiness } from "../lib/freshDoc";
 
 const formatDateLong = (iso) => {
   if (!iso) return "";
@@ -223,8 +224,8 @@ function WhatsAppModal({ onClose, quotation, clientName, projectName, grandTotal
 export default function QuotationPDF({
   quotation,
   items,
-  clientName,
-  projectName,
+  clientName: clientNameProp,
+  projectName: projectNameProp,
   totalAmount,
   commissionPct = 0,
   showCommission = false,
@@ -236,7 +237,18 @@ export default function QuotationPDF({
   const printRef = useRef(null);
   const navigate = useNavigate();
   const [showWhatsApp, setShowWhatsApp] = useState(false);
-  const [clientDetails, setClientDetails] = useState(null);
+  const [clientDetailsByName, setClientDetails] = useState(null);
+  // the client as it is saved now (the quotation only keeps the name it had when it was written)
+  const [fresh, setFresh] = useState(null);
+  useEffect(() => {
+    if (!quotation?.id) { setFresh(null); return; }
+    let cancelled = false;
+    fetchFreshDocContext(supabase, quotation.id).then(f => { if (!cancelled) setFresh(f); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [quotation?.id]);
+  const clientName = fresh?.clientName || clientNameProp;
+  const projectName = fresh?.projectName || projectNameProp;
+  const clientDetails = fresh?.clientDetails || clientDetailsByName;
 
   useEffect(() => {
     if (!clientName) { setClientDetails(null); return; }
@@ -337,10 +349,17 @@ export default function QuotationPDF({
   const downloadExcel = async (readyOnly) => {
     setExcelBusy(readyOnly ? "ready" : "all");
     try {
-      const extras = await fetchStaffQuotationExtras(supabase, { quotation, items });
+      // always print what is saved now: document, items, payments and the client's current details
+      const ctx = quotation?.id ? await fetchFreshDocContext(supabase, quotation.id) : null;
+      const doc = ctx?.quotation || quotation;
+      const freshItems = ctx ? await fetchFreshQuotationItems(supabase, quotation.id) : items;
+      const freshPayments = ctx ? await fetchFreshPayments(supabase, quotation.id) : payments;
+      const extras = await fetchStaffQuotationExtras(supabase, { quotation: doc, items: freshItems });
       await exportQuotationExcel({
-        quotation, items: extras.items, payments, clientName, clientDetails, projectName,
-        readyNumbers: extras.readyNumbers, readyOnly, commissionPct, showCommission,
+        quotation: doc, items: extras.items, payments: freshPayments,
+        clientName: ctx?.clientName ?? clientName, clientDetails: ctx ? ctx.clientDetails : clientDetails, projectName: ctx?.projectName ?? projectName,
+        readyNumbers: extras.readyNumbers, readyOnly,
+        commissionPct: ctx ? doc.commission_pct : commissionPct, showCommission: ctx ? doc.show_commission : showCommission,
       });
     } catch (e) { window.alert("Could not generate the Excel: " + (e.message || e)); }
     finally { setExcelBusy(null); }
@@ -350,12 +369,17 @@ export default function QuotationPDF({
   const downloadCustoms = async (readyOnly) => {
     setExcelBusy(readyOnly ? "customs-ready" : "customs");
     try {
-      const extras = await fetchCustomsExtras(supabase, items);
-      const prod = quotation?.track_id ? await fetchStaffQuotationExtras(supabase, { quotation, items }) : { readyNumbers: null };
+      // always print what is saved now: document, items, the client's current name/details and production state
+      const ctx = quotation?.id ? await fetchFreshDocContext(supabase, quotation.id) : null;
+      const doc = ctx?.quotation || quotation;
+      const freshItems = ctx ? await fetchFreshQuotationItems(supabase, quotation.id) : items;
+      const extras = await fetchCustomsExtras(supabase, freshItems);
+      const isReady = readyOnly ? await fetchReadiness(supabase, doc) : null;
       await exportCustomsInvoiceExcel({
-        quotation, items: extras.items, supplierNames: extras.supplierNames, orderLines: extras.orderLines,
-        clientName, clientDetails, projectName, commissionPct, showCommission,
-        readyNumbers: prod.readyNumbers, readyOnly,
+        quotation: doc, items: extras.items, supplierNames: extras.supplierNames, orderLines: extras.orderLines,
+        clientName: ctx?.clientName ?? clientName, clientDetails: ctx ? ctx.clientDetails : clientDetails, projectName: ctx?.projectName ?? projectName,
+        commissionPct: ctx ? doc.commission_pct : commissionPct, showCommission: ctx ? doc.show_commission : showCommission,
+        isReady, readyOnly,
       });
     } catch (e) { window.alert("Could not generate the customs invoice: " + (e.message || e)); }
     finally { setExcelBusy(null); }
@@ -428,7 +452,7 @@ export default function QuotationPDF({
         <button
           onClick={() => downloadCustoms(false)}
           disabled={!!excelBusy}
-          title="Excel without photos for customs: supplier, refs, description, colour, brand, marking, packing, quantity, unit price and total (marks what is ready in production)"
+          title="Excel without photos for customs: supplier, refs, description, colour, brand, marking, packing, quantity, unit price and total"
           className="px-4 py-2 bg-white text-darkblack-700 rounded-lg text-sm font-semibold hover:bg-bgray-100 transition shadow flex items-center gap-1.5 disabled:opacity-60"
         >
           {excelBusy === "customs" ? "Generating…" : "Customs invoice (Excel)"}

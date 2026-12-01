@@ -7,6 +7,7 @@ import PackingListPDF from "../../components/PackingListPDF";
 import { exportPackingListExcel } from "../../lib/packingListExcel";
 import { exportQuotationExcel, fetchPortalQuotation, readyNumbersFromPOs } from "../../lib/quotationExcel";
 import { exportCustomsInvoiceExcel } from "../../lib/customsInvoiceExcel";
+import { readinessFromPOs } from "../../lib/readiness";
 import { STAGE_NAME_ES } from "../lib/stageNames";
 
 // track_stages.status is one of these four — NOT "pending" (that key never matched,
@@ -152,8 +153,8 @@ function OrderCard({ order, profile }) {
       const orderLines = Object.fromEntries(detail.items.filter(it => it.order_line).map(it => [it.id, it.order_line]));
       await exportCustomsInvoiceExcel({
         quotation: detail.quotation, items, supplierNames: {}, orderLines,
-        clientName: session.client_name, clientDetails: profile, projectName: order.track_name,
-        readyNumbers: readyNumbersFromPOs(order.purchase_orders, splitDocs.length > 1 ? detail.quotation.quote_number : null), readyOnly,
+        clientName: profile?.company_name || session.client_name, clientDetails: profile, projectName: order.track_name,
+        isReady: readyOnly ? readinessFromPOs(order.purchase_orders, splitDocs.length > 1 ? detail.quotation.quote_number : null) : null, readyOnly,
       });
     } catch (e) { window.alert("No pudimos generar la factura comercial: " + (e.message || e)); }
     finally { setQuoteBusy(null); }
