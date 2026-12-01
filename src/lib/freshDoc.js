@@ -14,6 +14,12 @@ export async function fetchFreshDocContext(supabase, quotationId) {
       client = c || null;
     }
   }
+  // no client through the project (or it was deleted): fall back to the name written on the document
+  if (!client && quotation.client_name) {
+    const safe = String(quotation.client_name).replace(/[\\%_]/g, m => "\\" + m);
+    const { data: c } = await supabase.from("clients").select("*").ilike("company_name", safe).limit(1).maybeSingle();
+    client = c || null;
+  }
   return {
     quotation,
     clientName: client?.company_name || quotation.client_name || null,
@@ -62,3 +68,6 @@ export async function fetchReadiness(supabase, quotation) {
   }
   return makeReadiness(list);
 }
+
+// Does the client's record have what a consignee block needs? (so a silent empty block never ships)
+export const clientHasContactData = (c) => !!(c && (c.address || c.rut_nit || c.city || c.phone || c.email));

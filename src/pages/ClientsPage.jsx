@@ -115,6 +115,8 @@ function ClientDrawer({ client, onClose, onSaved }) {
         if (e.message?.includes("schema cache") || e.message?.includes("Could not find")) {
           const { tags, rut_nit, website, logo_url, address, ...safe } = formWithLogo;
           data = await tryUpsert(safe);
+          // the client was saved, but the optional columns don't exist in this database: say so instead of losing them silently
+          window.alert("El cliente se guardó, pero NO se guardaron NIT, dirección, web, logo ni etiquetas porque faltan esas columnas en la base de datos.\n\nEjecuta en Supabase la migración 2026-12-01_supabase-clients-fields.sql y vuelve a guardar el cliente.");
         } else {
           throw e;
         }

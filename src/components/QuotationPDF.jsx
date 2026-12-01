@@ -6,7 +6,7 @@ import { supabase } from "../supabaseClient";
 import { BANK_DETAILS } from "../lib/companyInfo";
 import { exportQuotationExcel, fetchStaffQuotationExtras } from "../lib/quotationExcel";
 import { exportCustomsInvoiceExcel, fetchCustomsExtras } from "../lib/customsInvoiceExcel";
-import { fetchFreshDocContext, fetchFreshQuotationItems, fetchFreshPayments, fetchReadiness } from "../lib/freshDoc";
+import { fetchFreshDocContext, fetchFreshQuotationItems, fetchFreshPayments, fetchReadiness, clientHasContactData } from "../lib/freshDoc";
 
 const formatDateLong = (iso) => {
   if (!iso) return "";
@@ -352,12 +352,14 @@ export default function QuotationPDF({
       // always print what is saved now: document, items, payments and the client's current details
       const ctx = quotation?.id ? await fetchFreshDocContext(supabase, quotation.id) : null;
       const doc = ctx?.quotation || quotation;
+      if (!clientHasContactData(ctx?.clientDetails || clientDetails) &&
+          !window.confirm(`La ficha de "${ctx?.clientName ?? clientName}" no tiene dirección, NIT ni datos de contacto guardados, así que el Excel saldrá sin ellos.\n\nSi ya los escribiste en Clients y no se guardaron, ejecuta la migración 2026-12-01_supabase-clients-fields.sql.\n\n¿Exportar de todos modos?`)) return;
       const freshItems = ctx ? await fetchFreshQuotationItems(supabase, quotation.id) : items;
       const freshPayments = ctx ? await fetchFreshPayments(supabase, quotation.id) : payments;
       const extras = await fetchStaffQuotationExtras(supabase, { quotation: doc, items: freshItems });
       await exportQuotationExcel({
         quotation: doc, items: extras.items, payments: freshPayments,
-        clientName: ctx?.clientName ?? clientName, clientDetails: ctx ? ctx.clientDetails : clientDetails, projectName: ctx?.projectName ?? projectName,
+        clientName: ctx?.clientName ?? clientName, clientDetails: ctx?.clientDetails || clientDetails, projectName: ctx?.projectName ?? projectName,
         readyNumbers: extras.readyNumbers, readyOnly,
         commissionPct: ctx ? doc.commission_pct : commissionPct, showCommission: ctx ? doc.show_commission : showCommission,
       });
@@ -372,12 +374,14 @@ export default function QuotationPDF({
       // always print what is saved now: document, items, the client's current name/details and production state
       const ctx = quotation?.id ? await fetchFreshDocContext(supabase, quotation.id) : null;
       const doc = ctx?.quotation || quotation;
+      if (!clientHasContactData(ctx?.clientDetails || clientDetails) &&
+          !window.confirm(`La ficha de "${ctx?.clientName ?? clientName}" no tiene dirección, NIT ni datos de contacto guardados, así que el Excel saldrá sin ellos.\n\nSi ya los escribiste en Clients y no se guardaron, ejecuta la migración 2026-12-01_supabase-clients-fields.sql.\n\n¿Exportar de todos modos?`)) return;
       const freshItems = ctx ? await fetchFreshQuotationItems(supabase, quotation.id) : items;
       const extras = await fetchCustomsExtras(supabase, freshItems);
       const isReady = readyOnly ? await fetchReadiness(supabase, doc) : null;
       await exportCustomsInvoiceExcel({
         quotation: doc, items: extras.items, supplierNames: extras.supplierNames, orderLines: extras.orderLines,
-        clientName: ctx?.clientName ?? clientName, clientDetails: ctx ? ctx.clientDetails : clientDetails, projectName: ctx?.projectName ?? projectName,
+        clientName: ctx?.clientName ?? clientName, clientDetails: ctx?.clientDetails || clientDetails, projectName: ctx?.projectName ?? projectName,
         commissionPct: ctx ? doc.commission_pct : commissionPct, showCommission: ctx ? doc.show_commission : showCommission,
         isReady, readyOnly,
       });
