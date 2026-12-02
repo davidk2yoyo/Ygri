@@ -32,6 +32,8 @@ const STAGE_BADGE = {
 // This translates them for display here only.
 const DOC_TONE = { quotation: "bg-amber-50 text-amber-600", proforma: "bg-blue-50 text-blue-600", invoice: "bg-emerald-50 text-emerald-600" };
 const DOC_PILL = { quotation: "bg-amber-100 text-amber-700", proforma: "bg-blue-100 text-blue-700", invoice: "bg-emerald-100 text-emerald-700" };
+const DOC_TYPE_ES = { bl: "BL", certificate: "Certificado", packing_list: "Packing list", invoice: "Factura", proforma: "Proforma", quotation: "Cotización", client_order: "Pedido", other: "Documento" };
+const DOC_TYPE_PILL = { bl: "bg-indigo-100 text-indigo-700", certificate: "bg-yellow-100 text-yellow-700", packing_list: "bg-amber-100 text-amber-700", invoice: "bg-blue-100 text-blue-700", proforma: "bg-cyan-100 text-cyan-700", quotation: "bg-green-100 text-green-700", client_order: "bg-purple-100 text-purple-700", other: "bg-slate-100 text-slate-600" };
 const DOC_LABEL = { quotation: "Cotización", proforma: "Proforma", invoice: "Factura comercial" };
 const TRACK_STATUS = {
   active: "bg-blue-100 text-blue-700", completed: "bg-green-100 text-green-700",
@@ -487,18 +489,45 @@ function OrderCard({ order, profile }) {
 
           {tab === "docs" && (order.documents.length === 0
             ? <p className="text-sm text-gray-400">Aún no hay documentos publicados.</p>
-            : <div className="space-y-2">
-                {order.documents.map(d => (
-                  <a key={d.id} href={d.file_url} target="_blank" rel="noreferrer"
-                    className="flex items-center justify-between gap-3 border border-gray-100 rounded-lg px-4 py-3 hover:bg-gray-50 transition">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-gray-900 truncate">{d.name}</p>
-                      <p className="text-xs text-gray-500">{[d.reference_number && `Ref: ${d.reference_number}`, fmtDate(d.created_at)].filter(Boolean).join(" · ")}</p>
-                    </div>
-                    <span className="text-xs font-medium text-blue-600">Descargar</span>
-                  </a>
-                ))}
-              </div>)}
+            : (() => {
+                // one block per shipment ("embarque" = proforma/invoice) with its BL, certificates…; the rest under "Generales"
+                const groups = [];
+                order.documents.forEach(d => {
+                  const key = d.quote_number || "";
+                  let g = groups.find(x => x.key === key);
+                  if (!g) { g = { key, title: key ? `Embarque ${key}${d.embarque ? ` · ${d.embarque}` : ""}` : "Generales del pedido", docs: [] }; groups.push(g); }
+                  g.docs.push(d);
+                });
+                groups.sort((a, b) => (a.key ? 0 : 1) - (b.key ? 0 : 1) || a.key.localeCompare(b.key));
+                const flat = groups.length === 1 && !groups[0].key;
+                return (
+                  <div className="space-y-5">
+                    {groups.map(g => (
+                      <div key={g.key || "general"}>
+                        {!flat && (
+                          <div className="flex items-center gap-2 mb-2">
+                            <p className="text-sm font-bold text-slate-900">{g.title}</p>
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">{g.docs.length}</span>
+                          </div>
+                        )}
+                        <div className="space-y-2">
+                          {g.docs.map(d => (
+                            <a key={d.id} href={d.file_url} target="_blank" rel="noreferrer"
+                              className="group flex items-center gap-3 border border-slate-200 rounded-xl px-4 py-3 bg-white hover:border-blue-300 hover:shadow-sm transition">
+                              <span className={`text-[11px] font-semibold px-2.5 py-1 rounded-full flex-shrink-0 ${DOC_TYPE_PILL[d.document_type] || DOC_TYPE_PILL.other}`}>{DOC_TYPE_ES[d.document_type] || DOC_TYPE_ES.other}</span>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-sm font-medium text-slate-900 truncate">{d.name}</p>
+                                <p className="text-xs text-slate-500">{[d.reference_number && `Ref: ${d.reference_number}`, fmtDate(d.created_at)].filter(Boolean).join(" · ")}</p>
+                              </div>
+                              <span className="text-xs font-semibold text-blue-600 group-hover:text-blue-700 flex-shrink-0">⬇ Descargar</span>
+                            </a>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })())}
         </div>
       )}
 

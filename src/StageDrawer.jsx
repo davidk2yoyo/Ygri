@@ -4,6 +4,7 @@ import { supabase } from "./supabaseClient";
 import { sileo } from "sileo";
 import QuotationForm from "./components/QuotationForm";
 import TrackDocumentsTab from "./components/TrackDocumentsTab";
+import ShipmentDocumentsSection from "./components/ShipmentDocumentsSection";
 import ClientRequestTab from "./components/ClientRequestTab";
 import ConversationTab from "./components/conversation/ConversationTab";
 import ProjectShipmentsSection from "./components/ProjectShipmentsSection";
@@ -878,7 +879,10 @@ export default function StageDrawer({ stageId, onClose, onUpdate, projectName, c
 
           {/* Documents Tab */}
           {stageDetail && activeTab === "documents" && trackId && (
-            <TrackDocumentsTab trackId={trackId} />
+            <>
+              <ShipmentDocumentsSection trackId={trackId} />
+              <TrackDocumentsTab trackId={trackId} />
+            </>
           )}
 
           {/* Report Tab */}
