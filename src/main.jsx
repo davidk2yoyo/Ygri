@@ -54,6 +54,7 @@ import ConsultarCotizacionesPage from "./portal/sections/ConsultarCotizacionesPa
 import DocumentosPage from "./portal/sections/DocumentosPage";
 import MisReportesPage from "./portal/sections/MisReportesPage";
 import "./index.css";
+import "./lib/versionGuard";
 import "./i18n";
 
 ReactDOM.createRoot(document.getElementById("root")).render(
