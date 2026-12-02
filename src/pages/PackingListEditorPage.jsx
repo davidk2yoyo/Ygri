@@ -603,7 +603,9 @@ export default function PackingListEditorPage() {
                   return (
                     <div key={key} className="border-b border-gray-100 last:border-b-0">
                       <div className="flex items-center justify-between gap-4 px-5 py-3 bg-gray-50 flex-wrap">
-                        <p className="text-sm font-bold text-gray-800">{group.supplier_name}</p>
+                        <p className="text-sm font-bold text-gray-800">{group.supplier_name}
+                          <span className="ml-2 text-xs font-normal text-gray-400">{group.items.reduce((n, i) => n + num(i.qty), 0).toLocaleString("en-US")} units</span>
+                        </p>
                         {t && (
                           <div className="flex items-center gap-4 text-xs">
                             <label className="flex items-center gap-1.5 text-gray-500">Cartons
@@ -630,7 +632,10 @@ export default function PackingListEditorPage() {
                           <li key={it._localId} className="px-5 py-2 text-sm text-gray-700 flex items-center gap-3">
                             {it.item_number && <span className="font-mono text-xs text-gray-400">{it.item_number}</span>}
                             <span className="flex-1 truncate">{it.description || "—"}{it.color && <span className="text-gray-400"> · {it.color}</span>}</span>
-                            {it.qty && <span className="text-xs text-gray-400">qty {it.qty}</span>}
+                            <label className="flex items-center gap-1.5 text-xs text-gray-400 flex-shrink-0">qty
+                              <input type="number" min="0" value={it.qty ?? ""} onChange={e => updateRow(it._localId, "qty", e.target.value)} onWheel={e => e.target.blur()}
+                                className="w-24 px-2 py-1 border border-gray-200 rounded text-center text-gray-700 text-xs bg-white focus:ring-1 focus:ring-blue-400" />
+                            </label>
                             <button onClick={() => removeRow(it._localId)} className="text-gray-300 hover:text-red-500 transition">
                               <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
                             </button>
@@ -642,6 +647,7 @@ export default function PackingListEditorPage() {
                 })}
                 <div className="flex items-center justify-end gap-4 px-5 py-3 bg-gray-50 border-t-2 border-gray-300 text-xs font-bold text-gray-700">
                   <span>TOTAL</span>
+                  <span>{(totals.qty || 0).toLocaleString("en-US")} units</span>
                   <span>{supplierGrandTotals.carton_qty || 0} cartons</span>
                   <span>{supplierGrandTotals.cbm.toFixed(4)} CBM</span>
                   <span>{supplierGrandTotals.nw.toFixed(2)} kg NW</span>
