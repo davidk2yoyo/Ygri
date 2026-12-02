@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { supabase } from "../../supabaseClient";
 import { useClientPortal } from "../ClientPortalContext";
 import { ShipmentCard } from "./MisEnviosPage";
@@ -113,9 +114,10 @@ function Chip({ icon, children }) {
   );
 }
 
-function OrderCard({ order, profile }) {
+// detail=false: summary card in the list (click opens it); detail=true: the one order shown on its own, always expanded.
+function OrderCard({ order, profile, detail = false, onOpen }) {
   const { session, can } = useClientPortal();
-  const [open, setOpen] = useState(false);
+  const open = detail;
   const [tab, setTab] = useState("progress");
   const [pdfPacking, setPdfPacking] = useState(null); // the packing list currently shown as PDF, or null
   const [excelBusy, setExcelBusy] = useState(null);
@@ -173,14 +175,15 @@ function OrderCard({ order, profile }) {
   const poItems = order.purchase_orders.flatMap(po => po.items || []);
   const poReady = poItems.filter(i => i.ready_at).length;
   const cancelled = order.status === "cancelled";
+  const Head = detail ? "div" : "button";
   return (
     <div className={`bg-white rounded-2xl border overflow-hidden transition-shadow ${open ? "shadow-md border-gray-200" : "shadow-sm border-gray-200 hover:shadow-md"} ${cancelled ? "opacity-70" : ""}`}>
-      <button onClick={() => setOpen(o => !o)} className="w-full text-left px-5 py-4 hover:bg-gray-50/60 transition">
+      <Head {...(detail ? {} : { onClick: onOpen })} className={`block w-full text-left px-5 ${detail ? "py-5" : "py-4 hover:bg-gray-50/60 transition cursor-pointer"}`}>
         <div className="flex items-center gap-4">
           <ProgressRing pct={order.progress_pct} tone={cancelled ? "gray" : "green"} />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
-              <p className="text-base font-bold text-gray-900 truncate">{order.track_name}</p>
+              <p className={`${detail ? "text-xl" : "text-base"} font-bold text-gray-900 truncate`}>{order.track_name}</p>
               <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${TRACK_STATUS[order.status] || "bg-gray-100 text-gray-600"}`}>
                 {TRACK_STATUS_LABEL[order.status] || order.status}
               </span>
@@ -194,7 +197,7 @@ function OrderCard({ order, profile }) {
               <span>Desde {fmtDate(order.created_at)}</span>
             </p>
           </div>
-          <svg className={`w-5 h-5 text-gray-400 flex-shrink-0 transition-transform ${open ? "rotate-180" : ""}`} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
+          {!detail && <svg className="w-5 h-5 text-gray-300 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>}
         </div>
         {!open && !cancelled && (poItems.length > 0 || order.quotations.length > 0 || order.shipments.length > 0) && (
           <div className="flex flex-wrap gap-2 mt-3 pl-[76px]">
@@ -204,7 +207,7 @@ function OrderCard({ order, profile }) {
             {order.shipments.length > 0 && <Chip icon="truck">{order.shipments.length} {order.shipments.length === 1 ? "envío" : "envíos"}</Chip>}
           </div>
         )}
-      </button>
+      </Head>
 
       {open && (
         <div className="border-t border-gray-100 px-5 py-5">
@@ -563,6 +566,7 @@ export default function MisOrdenesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [profile, setProfile] = useState(null);
+  const [params, setParams] = useSearchParams();   // ?orden=<project id> keeps the focused order in the address (browser Back works)
 
   // the client's own company details, for the documents generated here (null if unavailable)
   useEffect(() => {
@@ -584,11 +588,33 @@ export default function MisOrdenesPage() {
     load();
   }, [session.session_id]);
 
+  const selectedId = params.get("orden");
+  const single = orders.length === 1;                       // one order only: no list to go back to
+  const focus = single ? orders[0] : orders.find(o => o.track_id === selectedId);
+  const open = (id) => { setParams({ orden: id }); window.scrollTo({ top: 0 }); };
+  const back = () => { setParams({}); window.scrollTo({ top: 0 }); };
+  const isCurrent = (o) => o.status === "active" || o.status === "on_hold";
+  const current = orders.filter(isCurrent), past = orders.filter(o => !isCurrent(o));
+
+  if (!loading && !error && focus) {
+    return (
+      <div className="p-6 max-w-5xl mx-auto">
+        {!single && (
+          <button onClick={back} className="inline-flex items-center gap-1.5 mb-4 px-3 py-1.5 rounded-lg text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-white hover:shadow-sm border border-transparent hover:border-slate-200 transition">
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6" /></svg>
+            Mis Órdenes
+          </button>
+        )}
+        <OrderCard key={focus.track_id} order={focus} profile={profile} detail />
+      </div>
+    );
+  }
+
   return (
     <div className="p-6 max-w-5xl mx-auto">
       <div className="mb-6">
         <h1 className="text-xl font-bold text-gray-900">Mis Órdenes</h1>
-        <p className="text-sm text-gray-500 mt-0.5">Cada orden con su avance, cotizaciones, envíos y documentos</p>
+        <p className="text-sm text-gray-500 mt-0.5">Elige una orden para ver su avance, cotizaciones, envíos y documentos</p>
       </div>
 
       {loading && <div className="flex items-center justify-center py-20"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" /></div>}
@@ -599,7 +625,18 @@ export default function MisOrdenesPage() {
           <p className="text-xs mt-1">Tu asesor las publicará a medida que avance el proceso</p>
         </div>
       )}
-      <div className="space-y-4">{orders.map(o => <OrderCard key={o.track_id} order={o} profile={profile} />)}</div>
+      {current.length > 0 && (
+        <div className="space-y-3">
+          {past.length > 0 && <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">En curso</p>}
+          {current.map(o => <OrderCard key={o.track_id} order={o} profile={profile} onOpen={() => open(o.track_id)} />)}
+        </div>
+      )}
+      {past.length > 0 && (
+        <div className={`space-y-3 ${current.length > 0 ? "mt-8" : ""}`}>
+          {current.length > 0 && <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Anteriores</p>}
+          {past.map(o => <OrderCard key={o.track_id} order={o} profile={profile} onOpen={() => open(o.track_id)} />)}
+        </div>
+      )}
     </div>
   );
 }
