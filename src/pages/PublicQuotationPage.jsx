@@ -62,12 +62,17 @@ export default function PublicQuotationPage() {
         priceTiers: tiersByItem[it.id] || [],
       }));
 
-      // total_amount is stored WITH the commission already added (subtotal x (1 + pct)). QuotationPDF
-      // expects the subtotal and adds the commission itself, so back it out — passing the stored
-      // total as-is made the PDF add the commission a second time.
+      // total_amount is stored WITH the commission already added and the discount already
+      // subtracted (subtotal x (1 + pct) - discount). QuotationPDF expects the subtotal and
+      // re-applies both itself, so back them out — passing the stored total as-is made the
+      // PDF apply them a second time.
       const commissionPct = parseFloat(quotation.commission_pct) || 0;
+      const discountType = quotation.discount_type || "percentage";
+      const discountValue = parseFloat(quotation.discount_value) || 0;
       const grandTotal = Number(quotation.total_amount || 0);
-      const totalAmount = commissionPct > 0 ? grandTotal / (1 + commissionPct / 100) : grandTotal;
+      const totalAmount = discountType === "fixed"
+        ? (grandTotal + discountValue) / (1 + commissionPct / 100)
+        : grandTotal / (1 + commissionPct / 100 - discountValue / 100);
 
       let payments = [];
       if (quotation.document_type === "proforma" || quotation.document_type === "invoice") {
@@ -79,7 +84,7 @@ export default function PublicQuotationPage() {
         payments = paymentsData || [];
       }
 
-      setData({ quotation, items, clientName, projectName, totalAmount, grandTotal, commissionPct, payments });
+      setData({ quotation, items, clientName, projectName, totalAmount, grandTotal, commissionPct, discountType, discountValue, payments });
       setLoading(false);
     }
 
@@ -120,6 +125,8 @@ export default function PublicQuotationPage() {
       totalAmount={data.totalAmount}
       commissionPct={data.commissionPct}
       showCommission={data.quotation.show_commission || false}
+      discountType={data.discountType}
+      discountValue={data.discountValue}
       payments={data.payments}
       standalone={true}
       readOnly={true}

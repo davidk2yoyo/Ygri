@@ -45,7 +45,10 @@ export default function SplitInvoiceModal({ quotationId, onClose, onDone }) {
     return Object.values(g);
   }, [items]);
 
-  const plan = useMemo(() => items && src ? planSplit({ items, optionsByItem, picks, commissionPct: src.commission_pct }) : null, [items, optionsByItem, picks, src]);
+  const plan = useMemo(() => items && src ? planSplit({
+    items, optionsByItem, picks, commissionPct: src.commission_pct,
+    discountType: src.discount_type, discountValue: src.discount_value,
+  }) : null, [items, optionsByItem, picks, src]);
   const movingLines = Object.values(picks).filter(v => v > 0).length;
 
   const setFull = (it, on) => setQty(q => ({ ...q, [it.id]: on ? String(it.quantity) : "" }));

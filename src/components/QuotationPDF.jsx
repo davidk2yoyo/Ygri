@@ -229,6 +229,8 @@ export default function QuotationPDF({
   totalAmount,
   commissionPct = 0,
   showCommission = false,
+  discountType = "percentage",
+  discountValue = 0,
   payments = [],
   onClose,
   standalone = false,
@@ -267,7 +269,8 @@ export default function QuotationPDF({
     new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount || 0);
 
   const commissionAmount = totalAmount * (commissionPct / 100);
-  const grandTotal = totalAmount + commissionAmount;
+  const discountAmount = discountType === "fixed" ? discountValue : totalAmount * (discountValue / 100);
+  const grandTotal = totalAmount + commissionAmount - discountAmount;
   const showPayments = (quotation.document_type === "proforma" || quotation.document_type === "invoice") && payments.length > 0;
   const totalPaid = payments.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
   const balanceDue = Math.max(grandTotal - totalPaid, 0);
@@ -362,6 +365,7 @@ export default function QuotationPDF({
         clientName: ctx?.clientName ?? clientName, clientDetails: ctx?.clientDetails || clientDetails, projectName: ctx?.projectName ?? projectName,
         readyNumbers: extras.readyNumbers, readyOnly,
         commissionPct: ctx ? doc.commission_pct : commissionPct, showCommission: ctx ? doc.show_commission : showCommission,
+        discountType: ctx ? doc.discount_type : discountType, discountValue: ctx ? doc.discount_value : discountValue,
       });
     } catch (e) { window.alert("Could not generate the Excel: " + (e.message || e)); }
     finally { setExcelBusy(null); }
@@ -383,6 +387,7 @@ export default function QuotationPDF({
         quotation: doc, items: extras.items, supplierNames: extras.supplierNames, orderLines: extras.orderLines,
         clientName: ctx?.clientName ?? clientName, clientDetails: ctx?.clientDetails || clientDetails, projectName: ctx?.projectName ?? projectName,
         commissionPct: ctx ? doc.commission_pct : commissionPct, showCommission: ctx ? doc.show_commission : showCommission,
+        discountType: ctx ? doc.discount_type : discountType, discountValue: ctx ? doc.discount_value : discountValue,
         isReady, readyOnly,
       });
     } catch (e) { window.alert("Could not generate the customs invoice: " + (e.message || e)); }
@@ -785,6 +790,12 @@ export default function QuotationPDF({
             <div style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: "1px solid #e8eaed", fontSize: "13px" }}>
               <span style={{ color: "#555" }}>Commission ({commissionPct}%):</span>
               <span style={{ fontWeight: "600" }}>{currency} {formatMoney(commissionAmount)}</span>
+            </div>
+          )}
+          {discountAmount > 0 && (
+            <div style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: "1px solid #e8eaed", fontSize: "13px" }}>
+              <span style={{ color: "#555" }}>Discount ({discountType === "percentage" ? `${discountValue}%` : `${currency} ${formatMoney(discountValue)}`}):</span>
+              <span style={{ fontWeight: "600", color: "#c0392b" }}>-{currency} {formatMoney(discountAmount)}</span>
             </div>
           )}
           <div style={{

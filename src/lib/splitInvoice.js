@@ -13,13 +13,21 @@ export function lineValue(item, options = []) {
   return (num(item.price) + extra) * (parseInt(item.quantity) || 1);
 }
 
-export function documentTotal(items, optionsByItem, commissionPct) {
+// A percentage discount prorates naturally off whichever subtotal is passed in (same as
+// commission already does). A FIXED discount doesn't prorate across a split — it's kept
+// whole on the remaining ("kept") document rather than being split or duplicated, since
+// the discount was negotiated against the original invoice as a whole.
+export function documentTotal(items, optionsByItem, commissionPct, { discountType = "percentage", discountValue = 0, applyFixedDiscount = true } = {}) {
   const sub = items.reduce((s, it) => s + lineValue(it, optionsByItem[it.id] || []), 0);
-  return Math.round(sub * (1 + num(commissionPct) / 100) * 100) / 100;
+  const withCommission = sub * (1 + num(commissionPct) / 100);
+  const discAmt = discountType === "fixed"
+    ? (applyFixedDiscount ? num(discountValue) : 0)
+    : sub * (num(discountValue) / 100);
+  return Math.round((withCommission - discAmt) * 100) / 100;
 }
 
 // picks: { [itemId]: qty to move }. Returns what to move and what remains, or an error message.
-export function planSplit({ items, optionsByItem = {}, picks, commissionPct = 0 }) {
+export function planSplit({ items, optionsByItem = {}, picks, commissionPct = 0, discountType = "percentage", discountValue = 0 }) {
   const moved = [];
   const keep = [];
   for (const it of items) {
@@ -37,14 +45,14 @@ export function planSplit({ items, optionsByItem = {}, picks, commissionPct = 0 
   const keptItems = keep.map(k => ({ ...k.item, quantity: k.remaining }));
   return {
     moved, keep,
-    movedTotal: documentTotal(movedItems, optionsByItem, commissionPct),
-    keptTotal: documentTotal(keptItems, optionsByItem, commissionPct),
+    movedTotal: documentTotal(movedItems, optionsByItem, commissionPct, { discountType, discountValue, applyFixedDiscount: false }),
+    keptTotal: documentTotal(keptItems, optionsByItem, commissionPct, { discountType, discountValue, applyFixedDiscount: true }),
   };
 }
 
 const HEADER_FIELDS = ["track_id", "purpose", "type", "currency", "incoterm", "incoterm_location", "delivery_time",
-  "negotiation_term", "deposit_pct", "notes", "commission_pct", "show_commission", "document_type", "client_name",
-  "project_name", "valid_until", "supplier_exchange_rate"];
+  "negotiation_term", "deposit_pct", "notes", "commission_pct", "show_commission", "discount_type", "discount_value",
+  "document_type", "client_name", "project_name", "valid_until", "supplier_exchange_rate"];
 
 const stripRow = (row, extra = []) => {
   const out = { ...row };
@@ -68,13 +76,19 @@ export async function splitInvoice(supabase, { sourceId, picks }) {
   (opts || []).forEach(o => { (optionsByItem[o.quotation_item_id] ||= []).push(o); });
   (tiers || []).forEach(t => { (tiersByItem[t.quotation_item_id] ||= []).push(t); });
 
-  const plan = planSplit({ items: items || [], optionsByItem, picks, commissionPct: src.commission_pct });
+  const plan = planSplit({
+    items: items || [], optionsByItem, picks, commissionPct: src.commission_pct,
+    discountType: src.discount_type, discountValue: src.discount_value,
+  });
   if (plan.error) throw new Error(plan.error);
 
   // 1. new document (hidden from the client until staff publishes it)
   const header = {};
   HEADER_FIELDS.forEach(k => { header[k] = src[k] ?? null; });
   header.show_commission = !!src.show_commission;
+  // The fixed discount amount stays on the original ("kept") document (see documentTotal) —
+  // zero it here so the new document's declared discount matches what's actually in its total.
+  if (src.discount_type === "fixed") header.discount_value = 0;
   header.internal_notes = [`Dividida de ${src.quote_number}`, src.internal_notes].filter(Boolean).join("\n");
   header.total_amount = plan.movedTotal;
   header.show_to_client = false;

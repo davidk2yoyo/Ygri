@@ -8,7 +8,7 @@ import { loadLogo, rowHeight, num, safeName, download } from "./packingListExcel
 // ExcelJS is loaded on demand so it doesn't weigh on the main bundle.
 
 const NAVY = "FF1E3A5F", GOLD = "FFC9922A", LIGHT = "FFEEF2F7", ZEBRA = "FFF9FAFB", LINE = "FFE0E4EA", GREY = "FF6B7280", WHITE = "FFFFFFFF";
-const GREEN = "FF16A34A", GREEN_BG = "FFDCFCE7", AMBER_BG = "FFFEF3C7", AMBER = "FF92400E";
+const GREEN = "FF16A34A", GREEN_BG = "FFDCFCE7", AMBER_BG = "FFFEF3C7", AMBER = "FF92400E", RED = "FFC0392B";
 const FONT = "Calibri";
 
 const DOC_META = {
@@ -110,7 +110,7 @@ export async function exportQuotationExcel({
   quotation, items = [], payments = [], clientName, clientDetails, projectName,
   readyNumbers = null,      // Set of item_numbers already finished in production (null = unknown)
   readyOnly = false,        // export just the ready items, with the balance for those
-  commissionPct, showCommission,
+  commissionPct, showCommission, discountType, discountValue,
 }) {
   const ExcelJS = (await import("exceljs")).default;
   const meta = DOC_META[quotation?.document_type] || DOC_META.quotation;
@@ -122,6 +122,8 @@ export async function exportQuotationExcel({
 
   const pct = parseFloat(commissionPct ?? quotation?.commission_pct) || 0;
   const showComm = showCommission ?? quotation?.show_commission ?? false;
+  const discType = discountType ?? quotation?.discount_type ?? "percentage";
+  const discVal = parseFloat(discountValue ?? quotation?.discount_value) || 0;
   const showMoq = quotation?.document_type === "quotation" && rows.some(i => i.moq);
 
   const priceOf = (it) => {
@@ -204,7 +206,11 @@ export async function exportQuotationExcel({
   const subtotal = subtotalOf(rows);
   const fullSubtotal = subtotalOf(items);
   const commission = (readyOnly ? subtotal : fullSubtotal) * (pct / 100);
-  const grand = (readyOnly ? subtotal : fullSubtotal) + commission;
+  // The discount reduces the whole-order total, not a share prorated to a
+  // ready-items-only partial export — same treatment as deposit_pct below,
+  // which is also computed off fullSubtotal/fullGrand rather than `subtotal`.
+  const discAmt = discType === "fixed" ? discVal : fullSubtotal * (discVal / 100);
+  const grand = readyOnly ? subtotal + commission : fullSubtotal + commission - discAmt;
   const metaRows = [
     [meta.refLabel, quotation?.quote_number || "DRAFT"],
     ["Date", today],
@@ -377,7 +383,7 @@ export async function exportQuotationExcel({
   const right = [];
   if (readyOnly) {
     const dep = (parseFloat(quotation?.deposit_pct) || 0) / 100;
-    const fullGrand = fullSubtotal + fullSubtotal * (pct / 100);
+    const fullGrand = fullSubtotal + fullSubtotal * (pct / 100) - discAmt;
     const depositApplied = grand * dep;
     const extraPaid = Math.max(totalPaid - fullGrand * dep, 0);
     const balance = Math.max(grand - depositApplied - extraPaid, 0);
@@ -389,6 +395,7 @@ export async function exportQuotationExcel({
   } else {
     right.push({ k: "Subtotal", v: fullSubtotal });
     if (showComm && pct > 0) right.push({ k: `Commission (${pct}%)`, v: commission });
+    if (discAmt > 0) right.push({ k: `Discount (${discType === "fixed" ? `${currency} ${discVal}` : `${discVal}%`})`, v: -discAmt, tone: "red" });
     right.push({ k: `${meta.amountLabel} (${currency})`, v: grand, style: "total" });
     if (showPayments) {
       right.push({ k: "PAYMENT STATUS", style: "label" });
@@ -433,7 +440,7 @@ export async function exportQuotationExcel({
         for (let c = mid; c <= N; c++) fill(ws.getCell(rr, c), NAVY);
         k.alignment = { vertical: "middle", indent: 1 }; v.alignment = { vertical: "middle", horizontal: "right" };
       } else {
-        const color = rt.tone === "green" ? GREEN : rt.tone === "gold" ? GOLD : "FF444444";
+        const color = rt.tone === "green" ? GREEN : rt.tone === "gold" ? GOLD : rt.tone === "red" ? RED : "FF444444";
         k.font = { name: FONT, size: rt.small ? 9 : 10, bold: !!rt.bold, color: { argb: rt.tone ? color : GREY } };
         v.font = { name: FONT, size: rt.small ? 9 : 10, bold: rt.bold !== false && !rt.small, color: { argb: rt.tone ? color : "FF1A1A1A" } };
         k.alignment = { vertical: "middle", indent: 1 }; v.alignment = { vertical: "middle", horizontal: "right" };

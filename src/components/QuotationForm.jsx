@@ -59,6 +59,8 @@ export default function QuotationForm({ trackId, clientName, projectName, onClos
   const [internalNotes, setInternalNotes] = useState("");
   const [commissionPct, setCommissionPct] = useState(0);
   const [showCommission, setShowCommission] = useState(false);
+  const [discountType, setDiscountType] = useState("percentage");
+  const [discountValue, setDiscountValue] = useState(0);
   const [items, setItems] = useState([emptyItem()]);
   const [suppliers, setSuppliers] = useState([]);
   const [catalogItems, setCatalogItems] = useState([]);
@@ -118,6 +120,8 @@ export default function QuotationForm({ trackId, clientName, projectName, onClos
     setInternalNotes("");
     setCommissionPct(0);
     setShowCommission(false);
+    setDiscountType("percentage");
+    setDiscountValue(0);
     setItems([emptyItem()]);
     setPayments([]);
     try {
@@ -161,6 +165,8 @@ export default function QuotationForm({ trackId, clientName, projectName, onClos
         setInternalNotes(quotData.internal_notes || "");
         setCommissionPct(parseFloat(quotData.commission_pct) || 0);
         setShowCommission(quotData.show_commission || false);
+        setDiscountType(quotData.discount_type || "percentage");
+        setDiscountValue(parseFloat(quotData.discount_value) || 0);
 
         if (quotData.document_type === "proforma" || quotData.document_type === "invoice") {
           const { data: paymentsData } = await supabase
@@ -254,7 +260,10 @@ export default function QuotationForm({ trackId, clientName, projectName, onClos
   }, 0);
 
   const commissionAmount = totalAmount * (parseFloat(commissionPct) || 0) / 100;
-  const grandTotal = totalAmount + commissionAmount;
+  const discountAmount = discountType === "fixed"
+    ? (parseFloat(discountValue) || 0)
+    : totalAmount * (parseFloat(discountValue) || 0) / 100;
+  const grandTotal = totalAmount + commissionAmount - discountAmount;
 
   // Each item can be in its own supplier currency with its own exchange
   // rate (per-item supplier_exchange_rate) — the quotation-level
@@ -688,6 +697,8 @@ export default function QuotationForm({ trackId, clientName, projectName, onClos
         internal_notes: internalNotes,
         commission_pct: parseFloat(commissionPct) || 0,
         show_commission: showCommission,
+        discount_type: discountType,
+        discount_value: parseFloat(discountValue) || 0,
         total_amount: grandTotal,
         document_type: documentType,
         client_name: clientName || null,
@@ -924,6 +935,8 @@ export default function QuotationForm({ trackId, clientName, projectName, onClos
         totalAmount={totalAmount}
         commissionPct={parseFloat(commissionPct) || 0}
         showCommission={showCommission}
+        discountType={discountType}
+        discountValue={parseFloat(discountValue) || 0}
         payments={payments}
         onClose={() => setShowPDF(false)}
       />
@@ -2134,6 +2147,52 @@ export default function QuotationForm({ trackId, clientName, projectName, onClos
         </div>
       </div>
 
+      {/* Discount */}
+      <div className="border border-bgray-200 dark:border-darkblack-400 rounded-xl p-4 bg-bgray-50 dark:bg-darkblack-500">
+        <div className="flex items-center justify-between mb-3">
+          <label className="text-xs font-semibold text-bgray-600 dark:text-bgray-300 uppercase tracking-wide">Discount</label>
+          <div className="flex items-center rounded-lg border border-bgray-300 dark:border-darkblack-400 overflow-hidden text-xs">
+            <button
+              type="button"
+              onClick={() => setDiscountType("percentage")}
+              className={`px-2.5 py-1 font-semibold transition ${discountType === "percentage" ? "bg-primary text-white" : "bg-white dark:bg-darkblack-600 text-bgray-500 dark:text-bgray-300"}`}
+            >
+              %
+            </button>
+            <button
+              type="button"
+              onClick={() => setDiscountType("fixed")}
+              className={`px-2.5 py-1 font-semibold transition ${discountType === "fixed" ? "bg-primary text-white" : "bg-white dark:bg-darkblack-600 text-bgray-500 dark:text-bgray-300"}`}
+            >
+              {currency}
+            </button>
+          </div>
+        </div>
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 flex-1 max-w-[180px]">
+            <input
+              type="number"
+              min="0"
+              max={discountType === "percentage" ? 100 : undefined}
+              step={discountType === "percentage" ? "0.5" : "0.01"}
+              value={discountValue}
+              onChange={e => setDiscountValue(e.target.value)}
+              onWheel={e => e.target.blur()}
+              placeholder="0"
+              className="w-full px-3 py-2 border border-bgray-300 dark:border-darkblack-400 rounded-lg text-sm bg-white dark:bg-darkblack-600 text-darkblack-700 dark:text-white focus:ring-2 focus:ring-primary"
+            />
+            <span className="text-sm font-semibold text-bgray-600 dark:text-bgray-300">{discountType === "percentage" ? "%" : currency}</span>
+          </div>
+          {discountAmount > 0 && (
+            <div className="text-sm text-bgray-600 dark:text-bgray-300">
+              = <span className="font-semibold text-red-500">
+                -{currency} {discountAmount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
       {/* Supplier Costs — internal only, readable card */}
       {type === "product" && totalCostAmount > 0 && (
         <div className="bg-white dark:bg-darkblack-600 border border-bgray-200 dark:border-darkblack-400 rounded-xl p-5">
@@ -2180,10 +2239,11 @@ export default function QuotationForm({ trackId, clientName, projectName, onClos
       {/* Total */}
       <div className="flex justify-end">
         <div className="bg-darkblack-700 dark:bg-darkblack-400 rounded-xl px-6 py-4 text-right">
-          {commissionPct > 0 && (
+          {(commissionPct > 0 || discountAmount > 0) && (
             <p className="text-xs text-bgray-400 mb-1">
               Subtotal: {currency} {totalAmount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              {" · "}Commission ({commissionPct}%): {currency} {commissionAmount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              {commissionPct > 0 && <>{" · "}Commission ({commissionPct}%): {currency} {commissionAmount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>}
+              {discountAmount > 0 && <>{" · "}Discount ({discountType === "percentage" ? `${discountValue}%` : `${currency} ${parseFloat(discountValue).toLocaleString("en-US")}`}): -{currency} {discountAmount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>}
             </p>
           )}
           <p className="text-xs text-bgray-300 uppercase tracking-wider mb-1">Total Amount</p>

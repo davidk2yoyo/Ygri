@@ -267,15 +267,18 @@ export default function ItemsPage() {
         await supabase.from("catalog_items").update({ picture_url: pictureUrl }).eq("id", editingItem.catalog_item_id);
       }
 
-      // Recalculate the parent quotation total (subtotal + commission)
+      // Recalculate the parent quotation total (subtotal + commission - discount)
       const quotationId = editingItem.quotations?.id;
       if (quotationId) {
         const [{ data: qItems }, { data: quot }] = await Promise.all([
           supabase.from("quotation_items").select("price, quantity").eq("quotation_id", quotationId),
-          supabase.from("quotations").select("commission_pct").eq("id", quotationId).single(),
+          supabase.from("quotations").select("commission_pct, discount_type, discount_value").eq("id", quotationId).single(),
         ]);
         const subtotal = (qItems || []).reduce((s, r) => s + (Number(r.price) || 0) * (Number(r.quantity) || 1), 0);
-        const total = subtotal * (1 + (parseFloat(quot?.commission_pct) || 0) / 100);
+        const withCommission = subtotal * (1 + (parseFloat(quot?.commission_pct) || 0) / 100);
+        const discVal = parseFloat(quot?.discount_value) || 0;
+        const discAmt = quot?.discount_type === "fixed" ? discVal : subtotal * (discVal / 100);
+        const total = withCommission - discAmt;
         await supabase.from("quotations").update({ total_amount: total }).eq("id", quotationId);
       }
 

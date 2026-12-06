@@ -67,7 +67,8 @@ export async function fetchCustomsExtras(supabase, items) {
 }
 
 export async function buildCustomsInvoiceWorkbook(ExcelJS, {
-  quotation, items = [], supplierNames, orderLines, clientName, clientDetails, projectName, commissionPct, showCommission, logo = null,
+  quotation, items = [], supplierNames, orderLines, clientName, clientDetails, projectName, commissionPct, showCommission,
+  discountType, discountValue, logo = null,
   isReady = null,        // (item) => bool: finished in production (see lib/readiness.js)
   readyNumbers = null,   // legacy: Set of item_numbers already finished in production
   readyOnly = false,     // only those items, totals for just those (same as the quotation Excel)
@@ -77,6 +78,10 @@ export async function buildCustomsInvoiceWorkbook(ExcelJS, {
   const showComm = (showCommission ?? quotation?.show_commission ?? false) && pct > 0;
   // A commission that is not shown to the client is folded into the unit prices so the lines still add up to the invoice total.
   const uplift = pct > 0 && !showComm ? 1 + pct / 100 : 1;
+  // Discount has no "hide it" toggle (unlike commission) — always shown as an explicit
+  // line, and (like deposit_pct elsewhere) only applied to the full, non-partial export.
+  const discType = discountType ?? quotation?.discount_type ?? "percentage";
+  const discVal = parseFloat(discountValue ?? quotation?.discount_value) || 0;
 
   const ready = isReady || ((it) => !!(readyNumbers && it.item_number && readyNumbers.has(it.item_number)));
   const picked = readyOnly ? items.filter(ready) : items;
@@ -215,6 +220,7 @@ export async function buildCustomsInvoiceWorkbook(ExcelJS, {
   const lineSum = rows.reduce((s, x) => s + x.qty * x.unit, 0);
   const r2 = (n) => Math.round(n * 100) / 100;
   const commission = showComm ? r2(lineSum * (pct / 100)) : 0;
+  const discAmt = !readyOnly && discVal > 0 ? r2(discType === "fixed" ? discVal : lineSum * (discVal / 100)) : 0;
   const totalRow = (rr, label, qty, formula, result, strong) => {
     const lab = merge(rr, 1, QTY - 1); lab.value = label; lab.alignment = { horizontal: "right", vertical: "middle" };
     lab.font = { name: FONT, bold: true, size: strong ? 11 : 10, color: { argb: strong ? WHITE : NAVY } };
@@ -227,20 +233,34 @@ export async function buildCustomsInvoiceWorkbook(ExcelJS, {
   const sumRange = `SUM(${ws.getCell(firstData, TOT).address}:${ws.getCell(lastData, TOT).address})`;
   let tr = lastData + 1;
   const qtyFormula = `SUM(${ws.getCell(firstData, QTY).address}:${ws.getCell(lastData, QTY).address})`;
-  if (showComm) {
+  const needsBreakdown = showComm || discAmt > 0;
+  if (needsBreakdown) {
     totalRow(tr, "SUBTOTAL", totalQty, `ROUND(${sumRange},2)`, r2(lineSum), false);
     ws.getCell(tr, QTY).value = { formula: qtyFormula, result: totalQty };
+    const breakdownRows = [tr];
     tr++;
-    totalRow(tr, `Commission (${pct}%)`, null, `ROUND(${ws.getCell(tr - 1, TOT).address}*${pct / 100},2)`, commission, false);
-    tr++;
-    totalRow(tr, `TOTAL (${currency})`, null, `${ws.getCell(tr - 2, TOT).address}+${ws.getCell(tr - 1, TOT).address}`, r2(lineSum) + commission, true);
+    if (showComm) {
+      totalRow(tr, `Commission (${pct}%)`, null, `ROUND(${ws.getCell(tr - 1, TOT).address}*${pct / 100},2)`, commission, false);
+      breakdownRows.push(tr);
+      tr++;
+    }
+    if (discAmt > 0) {
+      const discLabel = discType === "fixed" ? `${currency} ${discVal}` : `${discVal}%`;
+      const subtotalAddr = ws.getCell(breakdownRows[0], TOT).address;
+      const discFormula = discType === "fixed" ? `${-discAmt}` : `-ROUND(${subtotalAddr}*${discVal / 100},2)`;
+      totalRow(tr, `Discount (${discLabel})`, null, discFormula, -discAmt, false);
+      breakdownRows.push(tr);
+      tr++;
+    }
+    const sumFormula = breakdownRows.map(rr => ws.getCell(rr, TOT).address).join("+");
+    totalRow(tr, `TOTAL (${currency})`, null, sumFormula, r2(lineSum) + commission - discAmt, true);
   } else {
     totalRow(tr, `TOTAL (${currency})`, totalQty, `ROUND(${sumRange},2)`, r2(lineSum), true);
     ws.getCell(tr, QTY).value = { formula: qtyFormula, result: totalQty };
   }
 
   const filename = `Factura_comercial${readyOnly ? "_lo_listo" : ""}_${safeName(quotation?.quote_number || "draft")}_${safeName(clientName || "client")}.xlsx`;
-  return { wb, filename, rows: rows.length, total: r2(lineSum) + commission };
+  return { wb, filename, rows: rows.length, total: r2(lineSum) + commission - discAmt };
 }
 
 export async function exportCustomsInvoiceExcel(params) {

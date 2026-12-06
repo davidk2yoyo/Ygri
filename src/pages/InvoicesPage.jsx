@@ -115,13 +115,17 @@ export default function InvoicesPage() {
       })),
       clientName: q.company_name,
       projectName: q.track_name,
-      // stored total already includes the commission; the PDF wants the subtotal and adds it itself
+      // stored total already includes the commission and discount; the PDF wants the subtotal and re-applies them itself
       totalAmount: (() => {
         const pct = parseFloat(q.commission_pct) || 0, grand = Number(q.total_amount || 0);
-        return pct > 0 ? grand / (1 + pct / 100) : grand;
+        const discVal = parseFloat(q.discount_value) || 0;
+        if (q.discount_type === "fixed") return (grand + discVal) / (1 + pct / 100);
+        return grand / (1 + pct / 100 - discVal / 100);
       })(),
       commissionPct: parseFloat(q.commission_pct) || 0,
       showCommission: q.show_commission || false,
+      discountType: q.discount_type || "percentage",
+      discountValue: parseFloat(q.discount_value) || 0,
       payments,
     });
   };
@@ -136,6 +140,8 @@ export default function InvoicesPage() {
         totalAmount={pdfData.totalAmount}
         commissionPct={pdfData.commissionPct}
         showCommission={pdfData.showCommission}
+        discountType={pdfData.discountType}
+        discountValue={pdfData.discountValue}
         payments={pdfData.payments}
         onClose={() => setPdfData(null)}
       />
