@@ -6,28 +6,39 @@ import { createProjectActivity } from "./projectActivity";
 // the client order that points at it, and its production. Production (purchase orders) is per supplier AND project:
 // a purchase order whose products all belong to this invoice moves whole (number, supplier payments and photos with it);
 // one that also holds products of other invoices gets a NEW purchase order in the new project for the same supplier, and
-// only this invoice's products move into it (their ready marks and dates travel). Products shared with another invoice stay.
+// only this invoice's products move into it (their ready marks and dates travel). A product that is in two invoices (e.g. 600 in
+// one, 400 in the other) is ONE production row: its quantity is split — what belongs to this invoice goes to the new purchase order
+// (same ready mark and dates), the rest stays in the original row.
 
 // ---- pure planning ------------------------------------------------------------------------------------------------
 
-// poItems: [{ id, purchase_order_id }]; docsByItem: { poItemId: [quotationId, ...] } (from production_item_documents)
-export function planProductionMove({ poItems, docsByItem, quotationId }) {
+// poItems: [{ id, purchase_order_id, quantity }]; docsByItem: { poItemId: [quotationId, ...] } (from production_item_documents);
+// qtyByItemDoc: { poItemId: { quotationId: units } } (units of that product in each invoice; optional)
+export function planProductionMove({ poItems, docsByItem, qtyByItemDoc = {}, quotationId }) {
   const byPo = new Map();
   poItems.forEach(i => { (byPo.get(i.purchase_order_id) || byPo.set(i.purchase_order_id, []).get(i.purchase_order_id)).push(i); });
   const exclusive = (i) => { const d = docsByItem[i.id] || []; return d.length > 0 && d.every(x => x === quotationId); };
   const shared = (i) => { const d = docsByItem[i.id] || []; return d.includes(quotationId) && d.some(x => x !== quotationId); };
 
   const wholePOs = [], splitPOs = [];
-  let movedItems = 0, sharedItems = 0;
+  let movedItems = 0, partialItems = 0, sharedItems = 0;
   byPo.forEach((items, poId) => {
-    const ex = items.filter(exclusive);
-    sharedItems += items.filter(shared).length;
-    if (!ex.length) return;
-    movedItems += ex.length;
-    if (ex.length === items.length) wholePOs.push(poId);
-    else splitPOs.push({ poId, itemIds: ex.map(i => i.id) });
+    const itemIds = items.filter(exclusive).map(i => i.id);
+    const partials = [];
+    items.filter(shared).forEach(i => {
+      const mine = Number(qtyByItemDoc[i.id]?.[quotationId]) || 0;
+      const have = Number(i.quantity) || 0;
+      if (mine <= 0) { sharedItems++; return; }                    // no quantity information: leave it where it is
+      if (have - mine <= 0) itemIds.push(i.id);                     // nothing would remain here: the whole row moves
+      else partials.push({ itemId: i.id, qty: mine });
+    });
+    if (!itemIds.length && !partials.length) return;
+    movedItems += itemIds.length + partials.length;
+    partialItems += partials.length;
+    if (!partials.length && itemIds.length === items.length) wholePOs.push(poId);
+    else splitPOs.push({ poId, itemIds, partials });
   });
-  return { wholePOs, splitPOs, movedItems, sharedItems };
+  return { wholePOs, splitPOs, movedItems, partialItems, sharedItems };
 }
 
 // ---- loading what the move touches (also used by the dialog's preview) --------------------------------------------
@@ -53,12 +64,13 @@ async function loadScope(supabase, quotationId) {
     supabase.from("purchase_orders").select("id").eq("track_id", q.track_id),
   ]);
   const poIds = (pos.data || []).map(p => p.id);
-  const { data: poItems } = poIds.length ? await supabase.from("purchase_order_items").select("id, purchase_order_id").in("purchase_order_id", poIds) : { data: [] };
+  const { data: poItems } = poIds.length ? await supabase.from("purchase_order_items").select("id, purchase_order_id, quantity").in("purchase_order_id", poIds) : { data: [] };
   const { data: docRows, error: dErr } = await supabase.rpc("production_item_documents", { p_track_id: q.track_id, p_only_visible: false });
   const docsByItem = {};
-  (docRows || []).forEach(r => { (docsByItem[r.po_item_id] ||= []).push(r.quotation_id); });
+  const qtyByItemDoc = {};
+  (docRows || []).forEach(r => { (docsByItem[r.po_item_id] ||= []).push(r.quotation_id); (qtyByItemDoc[r.po_item_id] ||= {})[r.quotation_id] = Number(r.qty) || 0; });
 
-  const plan = planProductionMove({ poItems: poItems || [], docsByItem, quotationId: q.id });
+  const plan = planProductionMove({ poItems: poItems || [], docsByItem, qtyByItemDoc, quotationId: q.id });
   return {
     q, track, otherInvoices, plan, productionLinkMissing: !!dErr,
     documents: (docs.data || []).map(r => r.id), messages: (msgs.data || []).map(r => r.id), clientOrders: (orders.data || []).map(r => r.id),
@@ -167,9 +179,24 @@ export async function moveInvoiceToNewProject(supabase, { quotationId, projectNa
       }).select().single();
       if (error) throw error;
       undo.push(() => supabase.from("purchase_orders").delete().eq("id", created.id));
-      const { error: mErr } = await supabase.from("purchase_order_items").update({ purchase_order_id: created.id }).in("id", sp.itemIds);
-      if (mErr) throw mErr;
-      undo.push(() => supabase.from("purchase_order_items").update({ purchase_order_id: sp.poId }).in("id", sp.itemIds));
+      if (sp.itemIds.length) {
+        const { error: mErr } = await supabase.from("purchase_order_items").update({ purchase_order_id: created.id }).in("id", sp.itemIds);
+        if (mErr) throw mErr;
+        undo.push(() => supabase.from("purchase_order_items").update({ purchase_order_id: sp.poId }).in("id", sp.itemIds));
+      }
+      // a product that is in both invoices: split its quantity between the original row and a new row in the new order
+      for (const part of sp.partials) {
+        const { data: orig, error: oErr } = await supabase.from("purchase_order_items").select("*").eq("id", part.itemId).single();
+        if (oErr || !orig) throw oErr || new Error("No se encontró un producto de producción.");
+        const copy = { ...orig };
+        ["id", "created_at", "updated_at"].forEach(k => delete copy[k]);
+        const { data: made, error: cErr } = await supabase.from("purchase_order_items").insert({ ...copy, purchase_order_id: created.id, quantity: part.qty }).select().single();
+        if (cErr) throw cErr;
+        undo.push(() => supabase.from("purchase_order_items").delete().eq("id", made.id));
+        const { error: uErr } = await supabase.from("purchase_order_items").update({ quantity: (Number(orig.quantity) || 0) - part.qty }).eq("id", part.itemId);
+        if (uErr) throw uErr;
+        undo.push(() => supabase.from("purchase_order_items").update({ quantity: orig.quantity }).eq("id", part.itemId));
+      }
     }
 
     // 5. a trace in both projects' conversation (best effort)

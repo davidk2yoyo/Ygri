@@ -71,9 +71,14 @@ export default function MoveToProjectModal({ quotationId, onClose, onDone }) {
                 {prod.splitPOs.length > 0 && <p className="text-[11px] text-bgray-500 mt-2">En las órdenes que se dividen, los pagos al proveedor y las fotos se quedan en la orden original (son de toda la orden).</p>}
               </div>
 
+              {prod.partialItems > 0 && (
+                <p className="text-xs px-3 py-2 rounded-lg bg-blue-50 text-blue-800 border border-blue-200">
+                  {prod.partialItems} producto(s) están en las dos facturas, cada una con su cantidad: en producción se divide su cantidad (lo de esta factura pasa al proyecto nuevo y el resto se queda). Su marca de “listo” y sus fechas se copian a las dos partes.
+                </p>
+              )}
               {prod.sharedItems > 0 && (
                 <p className="text-xs px-3 py-2 rounded-lg bg-amber-50 text-amber-800 border border-amber-200">
-                  {prod.sharedItems} producto(s) están repartidos entre esta factura y otra (la misma línea en las dos). Se quedan en el proyecto actual.
+                  {prod.sharedItems} producto(s) están en las dos facturas pero sin cantidad registrada en producción; se quedan en el proyecto actual.
                 </p>
               )}
               {pv.isOrderQuotation && (
