@@ -856,6 +856,7 @@ export default function StageDrawer({ stageId, onClose, onUpdate, projectName, c
                   projectName={projectName}
                   quotationId={selectedQuotationId === "unset" ? undefined : selectedQuotationId}
                   onSplit={(q) => { loadQuotations(); setSelectedQuotationId(q.id); }}
+                  onMoved={() => { setSelectedQuotationId("unset"); loadQuotations(); }}
                   onSaved={(amount, currency) => {
                     setQuotationAmount(amount);
                     setQuotationCurrency(currency);

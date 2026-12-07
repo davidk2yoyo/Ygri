@@ -33,6 +33,10 @@ function systemEventText(metadata = {}) {
       return `⬆️ ${metadata.quote_number || "Document"} promoted: ${metadata.from || "—"} → ${metadata.to || "—"}`;
     case "quotation_split":
       return `✂️ ${metadata.from || "Document"} split: ${metadata.items || 0} line(s) moved to ${metadata.quote_number || "a new document"}`;
+    case "quotation_moved":
+      return metadata.direction === "out"
+        ? `📦 ${metadata.quote_number || "Document"} moved to the new project “${metadata.project || "—"}”`
+        : `📦 ${metadata.quote_number || "Document"} arrived from project “${metadata.project || "—"}”`;
     case "ai_task_created":
       return `🤖 HerubaAI created task: ${metadata.title || "—"}${metadata.due_date ? ` · due ${metadata.due_date}` : ""}`;
     case "ai_project_created":

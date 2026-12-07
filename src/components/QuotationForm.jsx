@@ -8,6 +8,7 @@ import QuotationPDF from "./QuotationPDF";
 import AIQuotationImporter from "./AIQuotationImporter";
 import QuotationItemImporter from "./QuotationItemImporter";
 import SplitInvoiceModal from "./SplitInvoiceModal";
+import MoveToProjectModal from "./MoveToProjectModal";
 import QuotationPaymentsSection from "./QuotationPaymentsSection";
 import AIClientScanner from "./AIClientScanner";
 import ConversationTab from "./conversation/ConversationTab";
@@ -43,7 +44,7 @@ const emptyItem = () => ({
   saveToCatalog: true,
 });
 
-export default function QuotationForm({ trackId, clientName, projectName, onClose, onSaved, onSplit, quotationId }) {
+export default function QuotationForm({ trackId, clientName, projectName, onClose, onSaved, onSplit, onMoved, quotationId }) {
   const navigate = useNavigate();
   const [documentType, setDocumentType] = useState("quotation");
   const [type, setType] = useState("product");
@@ -76,6 +77,7 @@ export default function QuotationForm({ trackId, clientName, projectName, onClos
   const [showAIImporter, setShowAIImporter] = useState(false);
   const [showQuoteImporter, setShowQuoteImporter] = useState(false);
   const [showSplit, setShowSplit] = useState(false);
+  const [showMove, setShowMove] = useState(false);
   const [togglingVisible, setTogglingVisible] = useState(false);
   const [splitFromNumber, setSplitFromNumber] = useState("");
   const [savedQuotation, setSavedQuotation] = useState(null);
@@ -1277,6 +1279,18 @@ export default function QuotationForm({ trackId, clientName, projectName, onClos
                 Split
               </button>
             )}
+            {savedQuotation && (documentType === "proforma" || documentType === "invoice") && (
+              <button
+                onClick={() => setShowMove(true)}
+                title="Create a new project and move this invoice into it, with its production, packing list, payments and documents"
+                className="flex items-center gap-1.5 text-sm border border-bgray-200 dark:border-darkblack-400 text-bgray-600 dark:text-bgray-300 hover:border-primary hover:text-primary font-semibold rounded-lg px-4 py-2 transition"
+              >
+                <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7zM12 11v6m0 0l-2.5-2.5M12 17l2.5-2.5" />
+                </svg>
+                Move to new project
+              </button>
+            )}
             <button
               onClick={addItem}
               className="flex items-center gap-1 text-xs text-primary hover:text-primary/80 font-semibold transition"
@@ -2319,6 +2333,14 @@ export default function QuotationForm({ trackId, clientName, projectName, onClos
           currentQuotationId={savedQuotation?.id || quotationId}
           onImport={handleQuoteImport}
           onClose={() => setShowQuoteImporter(false)}
+        />
+      )}
+
+      {showMove && savedQuotation && (
+        <MoveToProjectModal
+          quotationId={savedQuotation.id}
+          onClose={() => setShowMove(false)}
+          onDone={() => { setShowMove(false); if (onMoved) onMoved(); else onClose?.(); }}
         />
       )}
 
