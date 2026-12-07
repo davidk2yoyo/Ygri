@@ -94,10 +94,12 @@ export async function createProjectAndQuotation(supabase, { order, lines, projec
 // are inserted, selected quantity changes are updated in place (nothing else
 // about an already-priced item is touched — staff may have requoted it),
 // and selected removed items are deleted.
-export async function syncQuotationFromOrder(supabase, { quotationId, order, newLines, qtyChanges, removedIds, supplierMap, actorName }) {
+// sortStart (optional): put the new items from this position on, i.e. after the ones already there.
+export async function syncQuotationFromOrder(supabase, { quotationId, order, newLines, qtyChanges, removedIds, supplierMap, actorName, sortStart = null }) {
   if (newLines.length) {
     const catalogCache = [];
     const rows = [];
+    let pos = 0;
     for (const l of newLines) {
       const description = l.name || l.supplier_ref || l.client_ref || "";
       let catalogId = l.catalog_item_id || null;
@@ -110,6 +112,7 @@ export async function syncQuotationFromOrder(supabase, { quotationId, order, new
       let supplierId = l.supplier_id || null;
       if (!supplierId && l.supplier?.trim()) supplierId = supplierMap?.[l.supplier.trim()] || null;
       rows.push({
+        ...(sortStart != null ? { sort_order: sortStart + pos++ } : {}),
         quotation_id: quotationId, catalog_item_id: catalogId, item_number: l.supplier_ref || null, description,
         picture_url: l.photo_url || null, price: Number(l.price) || 0, quantity: Math.max(1, Math.round(Number(l.qty) || 1)),
         supplier_id: supplierId, client_ref: l.client_ref || null, client_order_line_id: l.id,

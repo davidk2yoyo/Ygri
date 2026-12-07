@@ -33,6 +33,8 @@ function systemEventText(metadata = {}) {
       return `⬆️ ${metadata.quote_number || "Document"} promoted: ${metadata.from || "—"} → ${metadata.to || "—"}`;
     case "quotation_split":
       return `✂️ ${metadata.from || "Document"} split: ${metadata.items || 0} line(s) moved to ${metadata.quote_number || "a new document"}`;
+    case "quotation_items_added":
+      return `➕ ${metadata.items || 0} item(s) added to ${metadata.quote_number || "a document"}${metadata.order ? ` from client order “${metadata.order}”` : ""}`;
     case "quotation_moved":
       return metadata.direction === "out"
         ? `📦 ${metadata.quote_number || "Document"} moved to the new project “${metadata.project || "—"}”`

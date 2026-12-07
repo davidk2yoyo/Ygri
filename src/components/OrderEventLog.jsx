@@ -13,6 +13,7 @@ const KIND_LABEL = {
   changes_requested: "pidió cambios",
   project_unlinked: "desvinculó el proyecto",
   quotation_synced: "actualizó la cotización desde el pedido",
+  added_to_project: "agregó el pedido a un proyecto",
 };
 
 // Change log of an order. `viewer` ('client' | 'staff') decides who is "Tú".

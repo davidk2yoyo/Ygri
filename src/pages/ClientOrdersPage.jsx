@@ -6,6 +6,7 @@ import { parseClientOrderWorkbook } from "../lib/clientOrderParser";
 import OrderLinesTable from "../components/OrderLinesTable";
 import { OrderHistoryButton } from "../components/OrderEventLog";
 import { createProjectAndQuotation, sendQuotationToClient, syncQuotationFromOrder } from "../lib/orderToQuotation";
+import { addOrderToProject } from "../lib/addOrderToProject";
 import { diffLines, hasChanges, describeChanges, lineFromDb, lineToDb, lineProblems, mergeAfterConflict, lineLabel } from "../lib/orderDiff";
 import { matchSupplierByName } from "../lib/suppliers";
 
@@ -418,8 +419,16 @@ function SyncQuotationModal({ order, suppliers, onApplied, onClose }) {
       .filter(qi => qi.client_order_line_id && byLineId.has(qi.client_order_line_id))
       .map(qi => ({ quotationItemId: qi.id, label: qi.description || qi.item_number || "—", oldQty: qi.quantity, newQty: Number(byLineId.get(qi.client_order_line_id).qty) || 0 }))
       .filter(c => c.oldQty !== c.newQty);
-    const removed = (qItems || [])
-      .filter(qi => qi.client_order_line_id && !byLineId.has(qi.client_order_line_id))
+    // "removed" = items whose order line is gone from this order. A line that still exists in ANOTHER order (e.g. the
+    // items of a proforma that was moved or split off) was not removed, so it is never offered here.
+    const notInThisOrder = (qItems || []).filter(qi => qi.client_order_line_id && !byLineId.has(qi.client_order_line_id));
+    let aliveElsewhere = new Set();
+    if (notInThisOrder.length) {
+      const { data: still } = await supabase.from("client_order_lines").select("id").in("id", notInThisOrder.map(qi => qi.client_order_line_id));
+      aliveElsewhere = new Set((still || []).map(r => r.id));
+    }
+    const removed = notInThisOrder
+      .filter(qi => !aliveElsewhere.has(qi.client_order_line_id))
       .map(qi => ({ id: qi.id, label: qi.description || qi.item_number || "—" }));
 
     setDiff({ newLines, qtyChanges, removed });
@@ -843,6 +852,158 @@ function UpdateFieldModal({ field, lines, onApply, onClose }) {
   );
 }
 
+// Staff: attach this order to a project that already exists. The order's lines are ADDED as new items — to a brand-new
+// proforma/invoice of that project (hidden from the client) or to an existing one. Nothing already in a document is
+// deleted or changed.
+function AddToProjectModal({ order, lines, suppliers, onClose, onDone }) {
+  const [tracks, setTracks] = useState(null);
+  const [workflows, setWorkflows] = useState({});
+  const [trackId, setTrackId] = useState("");
+  const [docs, setDocs] = useState([]);
+  const [mode, setMode] = useState("new-proforma"); // new-proforma | new-invoice | existing
+  const [quotationId, setQuotationId] = useState("");
+  const [label, setLabel] = useState(order.reference ? `Adición ${order.reference}` : "Adición");
+  const [picked, setPicked] = useState(() => new Set(lines.filter(l => l.id).map(l => l.id)));
+  const [hide, setHide] = useState(false);
+  const [supplierNames, setSupplierNames] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    (async () => {
+      const [{ data: t }, { data: w }] = await Promise.all([
+        supabase.from("tracks").select("id, name, status, workflow_template_id, show_to_client, created_at").eq("client_id", order.client_id).order("created_at", { ascending: false }),
+        supabase.from("workflow_templates").select("id, name"),
+      ]);
+      setTracks(t || []); setWorkflows(Object.fromEntries((w || []).map(x => [x.id, x.name])));
+      const first = (t || []).find(x => x.status === "active") || (t || [])[0];
+      if (first) setTrackId(first.id);
+    })();
+  }, [order.client_id]);
+
+  useEffect(() => {
+    if (!trackId) { setDocs([]); return; }
+    supabase.from("quotations").select("id, quote_number, document_type, purpose, total_amount, currency, show_to_client, created_at")
+      .eq("track_id", trackId).in("document_type", ["quotation", "proforma", "invoice"]).order("created_at")
+      .then(({ data }) => { setDocs(data || []); setQuotationId((data || []).length ? data[data.length - 1].id : ""); });
+  }, [trackId]);
+
+  const track = (tracks || []).find(t => t.id === trackId);
+  const existing = docs.find(d => d.id === quotationId);
+  const chosen = lines.filter(l => l.id && picked.has(l.id));
+  const allIds = lines.filter(l => l.id).map(l => l.id);
+  const docName = (d) => `${d.quote_number} · ${d.document_type === "invoice" ? "Factura" : d.document_type === "proforma" ? "Proforma" : "Cotización"}${d.purpose ? ` · ${d.purpose}` : ""}`;
+
+  const doAdd = async (supplierMap) => {
+    setBusy(true); setError("");
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      const r = await addOrderToProject(supabase, {
+        order, lines: chosen, trackId, mode: mode === "existing" ? "existing" : "new", docType: mode === "new-invoice" ? "invoice" : "proforma",
+        quotationId: mode === "existing" ? quotationId : null, label, supplierMap, hideWhileEditing: mode === "existing" && hide, actorName: user?.email || "Staff",
+      });
+      sileo.success({ title: r.created ? `Documento nuevo ${r.quotation.quote_number}` : `Agregado a ${r.quotation.quote_number}`, description: `${r.added} línea(s) en ${track?.name}` });
+      onDone();
+    } catch (e) { setError(e.message || "No se pudo agregar."); }
+    finally { setBusy(false); setSupplierNames(null); }
+  };
+
+  const start = () => {
+    if (!track || !chosen.length) return;
+    if (workflows[track.workflow_template_id] === "Service") { doAdd(null); return; }
+    const names = [...new Set(chosen.filter(l => !l.supplier_id).map(l => (l.supplier || "").trim()).filter(Boolean))];
+    if (names.length) { setSupplierNames(names); return; }
+    doAdd({});
+  };
+
+  const toggleLine = (id) => setPicked(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const Radio = ({ value, children }) => (
+    <label className="flex items-center gap-2 text-sm text-darkblack-700 dark:text-white cursor-pointer">
+      <input type="radio" name="addmode" checked={mode === value} onChange={() => setMode(value)} />{children}
+    </label>
+  );
+
+  return (
+    <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-white dark:bg-darkblack-600 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col" onClick={e => e.stopPropagation()}>
+        <div className="flex items-start justify-between px-5 py-4 border-b border-bgray-200 dark:border-darkblack-400">
+          <div>
+            <h3 className="font-bold text-darkblack-700 dark:text-white">Agregar este pedido a un proyecto existente</h3>
+            <p className="text-xs text-bgray-500 mt-0.5">Solo agrega: no borra ni cambia los ítems que el documento ya tiene. Las líneas entran sin precio, al final.</p>
+          </div>
+          <button onClick={onClose} className="text-bgray-400 hover:text-bgray-600 text-xl leading-none">×</button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {tracks === null ? <p className="text-sm text-bgray-400 text-center py-6">Cargando…</p> : tracks.length === 0 ? (
+            <p className="text-sm text-bgray-500">Este cliente no tiene proyectos todavía. Usa “Create project & quotation”.</p>
+          ) : (
+            <>
+              <div>
+                <label className="block text-xs text-bgray-500 mb-1">Proyecto</label>
+                <select value={trackId} onChange={e => setTrackId(e.target.value)} className={`${inputCls} w-full py-1.5 text-sm`}>
+                  {tracks.map(t => <option key={t.id} value={t.id}>{t.name} · {t.status}{t.show_to_client ? "" : " · oculto al cliente"}</option>)}
+                </select>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs text-bgray-500">¿Dónde lo agregas?</p>
+                <Radio value="new-proforma">Una <b>proforma nueva</b> en ese proyecto (nace oculta al cliente)</Radio>
+                <Radio value="new-invoice">Una <b>factura nueva</b> en ese proyecto (nace oculta al cliente)</Radio>
+                <Radio value="existing">Un <b>documento que ya existe</b></Radio>
+                {mode !== "existing" ? (
+                  <div className="pl-6"><label className="block text-xs text-bgray-500 mb-1">Etiqueta del documento nuevo</label>
+                    <input value={label} onChange={e => setLabel(e.target.value)} className={`${inputCls} w-full py-1.5 text-sm`} /></div>
+                ) : (
+                  <div className="pl-6 space-y-2">
+                    {docs.length === 0 ? <p className="text-xs text-bgray-500">Ese proyecto no tiene documentos.</p> : (
+                      <select value={quotationId} onChange={e => setQuotationId(e.target.value)} className={`${inputCls} w-full py-1.5 text-sm`}>
+                        {docs.map(d => <option key={d.id} value={d.id}>{docName(d)} · {d.currency} {Number(d.total_amount || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}{d.show_to_client ? " · publicado" : " · oculto"}</option>)}
+                      </select>
+                    )}
+                    {existing?.show_to_client && (
+                      <div className="text-xs px-3 py-2 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 space-y-1.5">
+                        <p>Este documento ya está publicado: el cliente verá los ítems nuevos <b>sin precio</b> y el total cambiará, hasta que los cotices.</p>
+                        <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={hide} onChange={e => setHide(e.target.checked)} /> Ocultarlo al cliente mientras pongo los precios (lo vuelves a publicar tú)</label>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <p className="text-xs text-bgray-500">Líneas a agregar ({chosen.length} de {allIds.length})</p>
+                  <div className="flex gap-3 text-xs"><button onClick={() => setPicked(new Set(allIds))} className="text-primary hover:underline">Todas</button><button onClick={() => setPicked(new Set())} className="text-bgray-500 hover:underline">Ninguna</button></div>
+                </div>
+                <div className="max-h-56 overflow-y-auto border border-bgray-200 dark:border-darkblack-400 rounded-lg divide-y divide-bgray-100 dark:divide-darkblack-400">
+                  {lines.filter(l => l.id).map(l => (
+                    <label key={l.id} className="flex items-center gap-2 px-3 py-1.5 text-xs cursor-pointer hover:bg-bgray-50 dark:hover:bg-darkblack-500">
+                      <input type="checkbox" checked={picked.has(l.id)} onChange={() => toggleLine(l.id)} />
+                      <span className="flex-1 truncate text-darkblack-700 dark:text-white">{l.name || l.supplier_ref || l.client_ref || "—"}{l.color ? <span className="text-bgray-400"> · {l.color}</span> : null}</span>
+                      <span className="text-bgray-400 truncate max-w-[9rem]">{l.supplier || ""}</span>
+                      <span className="text-bgray-500 w-14 text-right">{l.qty ?? ""}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+          {error && <p className="text-sm text-red-600">{error}</p>}
+        </div>
+
+        <div className="flex justify-end gap-2 px-5 py-3 border-t border-bgray-200 dark:border-darkblack-400">
+          <button onClick={onClose} className="px-4 py-2 text-sm rounded-lg border border-bgray-300 text-bgray-600 hover:bg-bgray-100">Cancelar</button>
+          <button onClick={start} disabled={busy || !track || !chosen.length || (mode === "existing" && !quotationId)} className="px-4 py-2 text-sm font-semibold rounded-lg bg-primary text-white disabled:opacity-50">
+            {busy ? "Agregando…" : `Agregar ${chosen.length} línea(s)`}
+          </button>
+        </div>
+      </div>
+      {supplierNames && <SupplierMatchModal names={supplierNames} suppliers={suppliers} onCancel={() => setSupplierNames(null)} onConfirm={map => doAdd(map)} />}
+    </div>
+  );
+}
+
 function OrderDetail({ order: listOrder, suppliers, onBack, onChanged }) {
   const [order, setOrder] = useState(listOrder);
   const [lines, setLines] = useState([]);
@@ -857,6 +1018,7 @@ function OrderDetail({ order: listOrder, suppliers, onBack, onChanged }) {
   const [supplierNames, setSupplierNames] = useState(null); // distinct supplier names awaiting confirmation, while that modal is open
   const [fieldUpdateMode, setFieldUpdateMode] = useState(null); // "price" | "qty" | null, while that modal is open
   const [showSync, setShowSync] = useState(false);
+  const [showAdd, setShowAdd] = useState(false);
   const [conflict, setConflict] = useState(null); // { freshOrder, freshLines, merged, needsReview, clientChanges } while open
 
   // Merges matched values into local line state only — doesn't write to the DB itself, so the
@@ -1031,6 +1193,7 @@ function OrderDetail({ order: listOrder, suppliers, onBack, onChanged }) {
 
   // order edited after the quotation was built -> the quotation may be stale
   const quotationEvent = events.find(e => e.kind === "quotation_created");
+  const addedEvent = events.find(e => e.kind === "added_to_project");
   const staleQuotation = quotationEvent && events.some(e => e.kind === "lines_edited" && e.created_at > quotationEvent.created_at);
 
   const changeStatus = (next) => run(async () => {
@@ -1091,13 +1254,22 @@ function OrderDetail({ order: listOrder, suppliers, onBack, onChanged }) {
           ) : (
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <p className="text-sm text-bgray-600">Turn this order into a project with a quotation pre-filled from its lines.</p>
-              <button onClick={() => setConvert({ name: order.reference || order.source_file_name || "", workflow: "Product", publish: false })} disabled={dirty}
-                className="px-4 py-2 bg-primary text-white rounded-lg text-sm font-semibold disabled:opacity-50" title={dirty ? "Save your edits first" : ""}>Create project &amp; quotation</button>
+              <div className="flex items-center gap-2">
+                <button onClick={() => setShowAdd(true)} disabled={dirty}
+                  className="px-4 py-2 border border-bgray-300 rounded-lg text-sm font-semibold text-bgray-600 hover:border-primary hover:text-primary disabled:opacity-50"
+                  title={dirty ? "Save your edits first" : "Add these lines to a project that already exists (new proforma/invoice, or an existing one)"}>Add to existing project…</button>
+                <button onClick={() => setConvert({ name: order.reference || order.source_file_name || "", workflow: "Product", publish: false })} disabled={dirty}
+                  className="px-4 py-2 bg-primary text-white rounded-lg text-sm font-semibold disabled:opacity-50" title={dirty ? "Save your edits first" : ""}>Create project &amp; quotation</button>
+              </div>
             </div>
           )
         ) : (
           <div className="flex items-center justify-between gap-3 flex-wrap">
-            <p className="text-sm text-darkblack-700 dark:text-white">Project and quotation created {quotationEvent?.note ? <span className="font-mono text-bgray-500">· {quotationEvent.note}</span> : null}</p>
+            <p className="text-sm text-darkblack-700 dark:text-white">
+              {addedEvent
+                ? <>Added to an existing project <span className="font-mono text-bgray-500">· {addedEvent.note}</span></>
+                : <>Project and quotation created {quotationEvent?.note ? <span className="font-mono text-bgray-500">· {quotationEvent.note}</span> : null}</>}
+            </p>
             <div className="flex gap-2">
               <button onClick={openProject} className="px-3 py-1.5 border border-bgray-300 rounded-lg text-sm text-bgray-600 hover:border-primary">Open project</button>
               {order.status !== "confirmed" && (
@@ -1166,6 +1338,10 @@ function OrderDetail({ order: listOrder, suppliers, onBack, onChanged }) {
           onApply={valueById => applyFieldUpdates(fieldUpdateMode, valueById)}
           onClose={() => setFieldUpdateMode(null)}
         />
+      )}
+
+      {showAdd && (
+        <AddToProjectModal order={order} lines={lines} suppliers={suppliers} onClose={() => setShowAdd(false)} onDone={() => { setShowAdd(false); load(); onChanged?.(); }} />
       )}
 
       {showSync && (
