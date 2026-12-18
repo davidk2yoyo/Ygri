@@ -107,7 +107,6 @@ export async function exportPackingListExcel({
   const shipTo = [
     ["SHIP TO", null],
     [(clientName || "CLIENT").toUpperCase(), "name"],
-    [projectName ? `Project: ${projectName}` : null, "text"],
     [d.rut_nit ? `RUT/NIT: ${d.rut_nit}` : null, "text"],
     [d.contact_person ? `Attn: ${d.contact_person}` : null, "text"],
     [d.address || null, "text"],

@@ -35,7 +35,7 @@ function buildWhatsAppMessage(lang, { docMeta, quoteNumber, clientName, projectN
   const en = [
     `Hello *${clientName || "there"}* 👋`,
     ``,
-    `Please find your *${docMeta.title} #${quoteNumber}*${projectName ? ` for _${projectName}_` : ""}.`,
+    `Please find your *${docMeta.title} #${quoteNumber}*.`,
     ``,
     `📦 *Total: ${total}*`,
     deliveryTime ? `📅 Delivery: ${deliveryTime}` : null,
@@ -55,7 +55,7 @@ function buildWhatsAppMessage(lang, { docMeta, quoteNumber, clientName, projectN
   const es = [
     `Hola *${clientName || ""}* 👋`,
     ``,
-    `Le compartimos su *${docMeta.titleEs} #${quoteNumber}*${projectName ? ` para _${projectName}_` : ""}.`,
+    `Le compartimos su *${docMeta.titleEs} #${quoteNumber}*.`,
     ``,
     `📦 *Total: ${total}*`,
     deliveryTime ? `📅 Entrega: ${deliveryTime}` : null,
@@ -561,7 +561,6 @@ export default function QuotationPDF({
           <div style={{ fontWeight: "700", fontSize: "14px", color: "#1a1a1a", marginBottom: "2px" }}>
             {clientName?.toUpperCase() || "CLIENT NAME"}
           </div>
-          <div style={{ fontSize: "11px", color: "#555", marginBottom: clientDetails ? "4px" : "0" }}>{projectName}</div>
           {clientDetails?.rut_nit && (
             <div style={{ fontSize: "11px", color: "#555" }}>RUT/NIT: {clientDetails.rut_nit}</div>
           )}

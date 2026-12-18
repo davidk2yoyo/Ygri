@@ -75,7 +75,6 @@ export async function buildPurchaseOrderWorkbook(ExcelJS, { po, items = [], paym
     [s.email || null, "text"],
     [s.wechat_or_whatsapp ? `WeChat / WhatsApp: ${s.wechat_or_whatsapp}` : null, "text"],
     [s.website || null, "text"],
-    [projectName ? `For project: ${projectName}` : null, "text"],
   ].filter(([v], i) => i < 2 || v);
   const created = po?.created_at ? new Date(po.created_at) : new Date();
   const right = [

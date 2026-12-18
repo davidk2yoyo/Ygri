@@ -5,6 +5,7 @@ import { sileo } from "sileo";
 import QuotationForm from "./components/QuotationForm";
 import TrackDocumentsTab from "./components/TrackDocumentsTab";
 import ShipmentDocumentsSection from "./components/ShipmentDocumentsSection";
+import { renameProject } from "./lib/renameProject";
 import ClientRequestTab from "./components/ClientRequestTab";
 import ConversationTab from "./components/conversation/ConversationTab";
 import ProjectShipmentsSection from "./components/ProjectShipmentsSection";
@@ -398,7 +399,7 @@ function ReportTab({ trackId, projectName, clientName, onClose }) {
   );
 }
 
-export default function StageDrawer({ stageId, onClose, onUpdate, projectName, clientName, trackId, initialTab, initialTabToken, inline = false, attachedEmails = [], loadingEmails = false }) {
+export default function StageDrawer({ stageId, onClose, onUpdate, onRenamed, projectName, clientName, trackId, initialTab, initialTabToken, inline = false, attachedEmails = [], loadingEmails = false }) {
   const [stageDetail, setStageDetail] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -427,6 +428,21 @@ export default function StageDrawer({ stageId, onClose, onUpdate, projectName, c
   const [quotations, setQuotations] = useState([]);
   const [selectedQuotationId, setSelectedQuotationId] = useState("unset"); // "unset" = not yet loaded, null = new, uuid = existing
   const [quotationAmount, setQuotationAmount] = useState(null);
+  const [renaming, setRenaming] = useState(false);
+  const [nameDraft, setNameDraft] = useState("");
+  const [savingName, setSavingName] = useState(false);
+  const saveProjectName = async () => {
+    if (!renaming || savingName) return;
+    const next = nameDraft.trim();
+    if (!next || next === projectName) { setRenaming(false); return; }
+    setSavingName(true);
+    try {
+      await renameProject(supabase, trackId, next);
+      setRenaming(false);
+      onUpdate?.(); onRenamed?.(next);
+    } catch (e) { window.alert("No se pudo cambiar el nombre: " + (e.message || e)); }
+    finally { setSavingName(false); }
+  };
   const [quotationCurrency, setQuotationCurrency] = useState("USD");
 
   // Load current user + profiles
@@ -726,7 +742,25 @@ export default function StageDrawer({ stageId, onClose, onUpdate, projectName, c
               <h2 className="text-lg font-semibold text-darkblack-700 dark:text-white">
                 Stage Details
                 {clientName && ` · ${clientName}`}
-                {projectName && ` · ${projectName}`}
+                {projectName && " · "}
+                {projectName && (renaming ? (
+                  <input
+                    autoFocus value={nameDraft} onChange={e => setNameDraft(e.target.value)} disabled={savingName}
+                    onKeyDown={e => { if (e.key === "Enter") e.target.blur(); if (e.key === "Escape") setRenaming(false); }}
+                    onBlur={saveProjectName}
+                    className="inline-block w-72 max-w-full border-b-2 border-primary bg-transparent focus:outline-none text-lg font-semibold"
+                  />
+                ) : (
+                  <>
+                    {projectName}
+                    {trackId && (
+                      <button onClick={() => { setNameDraft(projectName); setRenaming(true); }} title="Rename project"
+                        className="ml-2 align-middle p-1 rounded text-bgray-400 hover:text-primary hover:bg-bgray-100 transition">
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
+                      </button>
+                    )}
+                  </>
+                ))}
               </h2>
               {/* Order value badge — shown when quotation exists */}
               {quotationAmount != null && (

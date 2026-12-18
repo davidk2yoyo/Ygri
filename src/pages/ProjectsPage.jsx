@@ -1,3 +1,4 @@
+import { renameProject } from "../lib/renameProject";
 import React, { useEffect, useMemo, useState, useRef, useCallback } from "react";
 import { sileo } from "sileo";
 import ReactFlow, { Background, Controls, MiniMap, MarkerType } from "reactflow";
@@ -956,8 +957,7 @@ export default function ProjectsPage() {
     setRenamingTrackId(null);
     if (!trimmed || trimmed === currentName) return;
     try {
-      const { error } = await supabase.from("tracks").update({ name: trimmed }).eq("id", trackId);
-      if (error) throw error;
+      await renameProject(supabase, trackId, trimmed);
       await fetchTracksOverview();
       if (activeTrackId === trackId) await loadTrackDetail();
     } catch (e) {
@@ -1557,6 +1557,7 @@ export default function ProjectsPage() {
                     initialTabToken={drawerInitialTabToken}
                     onClose={() => { setSelectedStageId(null); setDrawerInitialTab(null); }}
                     onUpdate={loadTrackDetail}
+                    onRenamed={fetchTracksOverview}
                     attachedEmails={attachedEmails}
                     loadingEmails={loadingEmails}
                     projectName={detail?.track?.track_name || detail?.track?.name}

@@ -192,7 +192,6 @@ export async function exportQuotationExcel({
   const billTo = [
     ["BILL TO", null],
     [(clientName || "CLIENT").toUpperCase(), "name"],
-    [projectName || quotation?.project_name ? `Project: ${projectName || quotation.project_name}` : null, "text"],
     [d.rut_nit ? `RUT/NIT: ${d.rut_nit}` : null, "text"],
     [d.contact_person ? `Attn: ${d.contact_person}` : null, "text"],
     [d.address || null, "text"],

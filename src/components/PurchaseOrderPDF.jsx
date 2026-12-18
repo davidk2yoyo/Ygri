@@ -143,7 +143,6 @@ export default function PurchaseOrderPDF({ purchaseOrder, items, supplierName, p
         <div style={{ flex: 1 }}>
           <div style={{ fontSize: "10px", color: "#888", textTransform: "uppercase", letterSpacing: "1px", marginBottom: "6px" }}>SUPPLIER</div>
           <div style={{ fontWeight: "700", fontSize: "14px", color: "#1a1a1a", marginBottom: "2px" }}>{supplierName?.toUpperCase() || "SUPPLIER NAME"}</div>
-          {projectName && <div style={{ fontSize: "11px", color: "#555" }}>For project: {projectName}</div>}
         </div>
         <div style={{ backgroundColor: "#f7f8fa", border: "1px solid #e0e4ea", borderRadius: "8px", padding: "16px 20px", minWidth: "220px" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12px" }}>

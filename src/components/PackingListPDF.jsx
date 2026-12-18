@@ -207,7 +207,6 @@ export default function PackingListPDF({ packingList, items, itemsBySupplier, su
             {clientLogo && <img src={clientLogo} alt="" style={{ height: "28px", maxWidth: "90px", objectFit: "contain" }} />}
             <div style={{ fontWeight: "700", fontSize: "14px", color: "#1a1a1a" }}>{clientName?.toUpperCase() || "CLIENT NAME"}</div>
           </div>
-          <div style={{ fontSize: "11px", color: "#555" }}>{projectName}</div>
         </div>
         <div style={{ backgroundColor: "#f7f8fa", border: "1px solid #e0e4ea", borderRadius: "8px", padding: "16px 20px", minWidth: "220px" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12px" }}>

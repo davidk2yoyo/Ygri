@@ -155,7 +155,6 @@ export async function buildCustomsInvoiceWorkbook(ExcelJS, {
     ["Date", dateText],
     ["Incoterm", [quotation?.incoterm, quotation?.incoterm_location].filter(Boolean).join(" · ") || "—"],
     ["Currency", currency],
-    ...((projectName || quotation?.project_name) ? [["Project", projectName || quotation.project_name]] : []),
     ...(readyOnly ? [["Scope", "Only items ready in production"]] : []),
   ];
   const top = 9;
