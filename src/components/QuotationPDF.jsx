@@ -345,7 +345,9 @@ export default function QuotationPDF({
       prev = end;
     });
 
-    pdf.save(`Quotation_${quotation.quote_number || "draft"}_${clientName?.replace(/\s+/g, "_") || "client"}.pdf`);
+    // the file is named after what the document is: Quotation_ / Proforma_ / Invoice_
+    const filePrefix = { quotation: "Quotation", proforma: "Proforma", invoice: "Invoice" }[quotation.document_type] || "Quotation";
+    pdf.save(`${filePrefix}_${quotation.quote_number || "draft"}_${clientName?.replace(/\s+/g, "_") || "client"}.pdf`);
   };
 
   const [excelBusy, setExcelBusy] = useState(null); // "all" | "ready" | null
