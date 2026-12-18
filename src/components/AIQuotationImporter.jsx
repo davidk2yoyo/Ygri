@@ -9,12 +9,15 @@ const toBase64 = (file) =>
     reader.readAsDataURL(file);
   });
 
+const CURRENCIES = ["USD", "COP", "EUR", "CNY", "HKD"];
+
 export default function AIQuotationImporter({ currency, suppliers = [], supabase, onSupplierCreated, onImport, onClose }) {
   const [step, setStep] = useState("pick"); // pick | loading | review | error
   const [dragOver, setDragOver] = useState(false);
   const [editItems, setEditItems] = useState([]);
   const [supplierInfo, setSupplierInfo] = useState(null);
   const [detectedCurrency, setDetectedCurrency] = useState(currency);
+  const [exchangeRate, setExchangeRate] = useState(""); // optional: 1 {document currency} = X {supplier currency}, applied to every imported item
   const [errorMsg, setErrorMsg] = useState("");
   const [imagePreview, setImagePreview] = useState("");
 
@@ -54,6 +57,7 @@ export default function AIQuotationImporter({ currency, suppliers = [], supabase
           description: item.description || "",
           quantity: Number(item.quantity) || 1,
           unit_price: Number(item.unit_price) || 0,
+          client_price: "",   // optional: what the client pays, in the document currency
         }))
       );
       // Auto-match supplier
@@ -168,13 +172,13 @@ export default function AIQuotationImporter({ currency, suppliers = [], supabase
         item_number: it.item_number,
         description: it.description,
         picture_url: "",
-        price: "",
+        price: it.client_price === "" || it.client_price == null ? "" : String(it.client_price),
         quantity: it.quantity,
         moq: "",
         supplier_id: resolvedSupplier?.id || null,
         supplier_price: it.unit_price.toString(),
         supplier_currency: isFx ? detectedCurrency : "",
-        supplier_exchange_rate: "",
+        supplier_exchange_rate: isFx && parseFloat(exchangeRate) > 0 ? String(parseFloat(exchangeRate)) : "",
         pictureFile: null,
         picturePreview: "",
       }));
@@ -191,7 +195,7 @@ export default function AIQuotationImporter({ currency, suppliers = [], supabase
         onChange={handleFileChange}
       />
 
-      <div className="bg-white dark:bg-darkblack-600 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col">
+      <div className="bg-white dark:bg-darkblack-600 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-gray-100 dark:border-darkblack-400 shrink-0">
           <div className="flex items-center gap-2">
@@ -452,16 +456,33 @@ export default function AIQuotationImporter({ currency, suppliers = [], supabase
                 )}
               </div>
 
-              {/* Currency warning */}
+              {/* Supplier price currency (editable) + optional exchange rate */}
+              <div className="flex items-center gap-3 flex-wrap text-xs">
+                <label className="flex items-center gap-2 text-bgray-600 dark:text-bgray-300">
+                  Supplier price currency
+                  <select value={detectedCurrency} onChange={e => setDetectedCurrency(e.target.value)}
+                    className="px-2 py-1 border border-gray-200 dark:border-darkblack-400 rounded-lg text-xs bg-white dark:bg-darkblack-600 text-darkblack-700 dark:text-white focus:ring-1 focus:ring-primary">
+                    {[...new Set([detectedCurrency, currency, ...CURRENCIES])].filter(Boolean).map(c => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </label>
+                {isFx && (
+                  <label className="flex items-center gap-2 text-bgray-600 dark:text-bgray-300" title="Optional. Leave empty to set it later in the document or per item.">
+                    Exchange rate: 1 {currency} =
+                    <input type="number" min="0" step="0.0001" value={exchangeRate} onChange={e => setExchangeRate(e.target.value)} onWheel={e => e.target.blur()} placeholder="optional"
+                      className="w-24 px-2 py-1 border border-gray-200 dark:border-darkblack-400 rounded-lg text-xs text-right bg-white dark:bg-darkblack-600 text-darkblack-700 dark:text-white focus:ring-1 focus:ring-primary placeholder-bgray-300" />
+                    {detectedCurrency}
+                  </label>
+                )}
+              </div>
               {isFx && (
                 <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700/50 rounded-xl px-4 py-3 flex gap-2.5">
                   <span className="text-amber-500 shrink-0">⚠️</span>
                   <div>
                     <p className="text-xs font-semibold text-amber-700 dark:text-amber-400">
-                      Currency detected: <strong>{detectedCurrency}</strong> — your document is {currency}
+                      Supplier prices are in <strong>{detectedCurrency}</strong> — your document is {currency}
                     </p>
                     <p className="text-xs text-amber-600 dark:text-amber-500 mt-0.5">
-                      Prices imported in {detectedCurrency}. Set the exchange rate in the document header after importing.
+                      The client price below is in {currency}. {parseFloat(exchangeRate) > 0 ? "The exchange rate you entered is applied to every imported item." : "Enter the exchange rate above, or set it in the document header after importing."}
                     </p>
                   </div>
                 </div>
@@ -479,18 +500,19 @@ export default function AIQuotationImporter({ currency, suppliers = [], supabase
                 </div>
 
                 <div className="border border-gray-200 dark:border-darkblack-400 rounded-xl overflow-hidden">
-                  <div className="grid grid-cols-[20px_90px_1fr_50px_90px] gap-2 px-3 py-2 bg-gray-50 dark:bg-darkblack-500 text-[10px] font-semibold text-bgray-500 dark:text-bgray-400 uppercase tracking-wide">
+                  <div className="grid grid-cols-[20px_90px_1fr_50px_90px_110px] gap-2 px-3 py-2 bg-gray-50 dark:bg-darkblack-500 text-[10px] font-semibold text-bgray-500 dark:text-bgray-400 uppercase tracking-wide">
                     <span />
                     <span>Item #</span>
                     <span>Description</span>
                     <span className="text-center">Qty</span>
-                    <span className="text-right">Price ({detectedCurrency})</span>
+                    <span className="text-right">Cost ({detectedCurrency})</span>
+                    <span className="text-right" title="Optional: what the client pays, in the document currency">Client ({currency}) <span className="normal-case font-normal text-bgray-400">opt.</span></span>
                   </div>
 
                   {editItems.map((item) => (
                     <div
                       key={item.id}
-                      className={`grid grid-cols-[20px_90px_1fr_50px_90px] gap-2 px-3 py-2.5 border-t border-gray-100 dark:border-darkblack-400 items-start transition-opacity ${!item.checked ? "opacity-35" : ""}`}
+                      className={`grid grid-cols-[20px_90px_1fr_50px_90px_110px] gap-2 px-3 py-2.5 border-t border-gray-100 dark:border-darkblack-400 items-start transition-opacity ${!item.checked ? "opacity-35" : ""}`}
                     >
                       <input
                         type="checkbox"
@@ -528,12 +550,23 @@ export default function AIQuotationImporter({ currency, suppliers = [], supabase
                         onWheel={e => e.target.blur()}
                         className="w-full px-2 py-1.5 border border-gray-200 dark:border-darkblack-400 rounded-lg text-xs bg-white dark:bg-darkblack-600 text-darkblack-700 dark:text-white focus:ring-1 focus:ring-primary text-right"
                       />
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={item.client_price}
+                        onChange={e => updateItem(item.id, "client_price", e.target.value)}
+                        onWheel={e => e.target.blur()}
+                        placeholder="—"
+                        title="Optional: leave empty to set the client price after importing"
+                        className="w-full px-2 py-1.5 border border-gray-200 dark:border-darkblack-400 rounded-lg text-xs bg-white dark:bg-darkblack-600 text-darkblack-700 dark:text-white focus:ring-1 focus:ring-primary text-right placeholder-bgray-300"
+                      />
                     </div>
                   ))}
                 </div>
 
                 <p className="text-xs text-bgray-400 dark:text-bgray-500 mt-2">
-                  ℹ️ Prices imported as <strong>Supplier Cost</strong> — set your client price after importing.
+                  ℹ️ The first price is imported as <strong>Supplier Cost</strong>. The <strong>Client</strong> price is optional: fill it in now for the items you already know, or leave it empty and set it after importing.
                 </p>
               </div>
             </>

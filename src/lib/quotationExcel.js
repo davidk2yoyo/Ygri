@@ -80,7 +80,7 @@ export const readyNumbersFromPOs = (purchaseOrders = [], quoteNumber = null) => 
 
 // ---- photos -------------------------------------------------------------------------------------
 
-async function loadPhoto(url) {
+export async function loadPhoto(url) {
   if (!url) return null;
   try {
     const blob = await (await fetch(url, { mode: "cors" })).blob();
@@ -95,7 +95,7 @@ async function loadPhoto(url) {
   } catch { return null; }
 }
 
-async function loadPhotos(urls, concurrency = 6) {
+export async function loadPhotos(urls, concurrency = 6) {
   const out = new Array(urls.length).fill(null);
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(concurrency, urls.length) }, async () => {
