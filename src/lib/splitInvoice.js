@@ -5,26 +5,13 @@ import { createProjectActivity } from "./projectActivity";
 // linked back through quotations.split_from_id. Purchase orders, payments and packing lists are not
 // touched. Pure planning functions are exported separately so they can be unit-tested.
 
+import { lineValue, documentTotal } from "./quotationTotals";
+
 const num = (v) => parseFloat(v) || 0;
 
-// Same formula QuotationForm uses for total_amount: (price + chosen-option extras) × qty, + commission.
-export function lineValue(item, options = []) {
-  const extra = item.all_inclusive ? 0 : options.reduce((s, o) => s + num(o.extra_price), 0);
-  return (num(item.price) + extra) * (parseInt(item.quantity) || 1);
-}
-
-// A percentage discount prorates naturally off whichever subtotal is passed in (same as
-// commission already does). A FIXED discount doesn't prorate across a split — it's kept
-// whole on the remaining ("kept") document rather than being split or duplicated, since
-// the discount was negotiated against the original invoice as a whole.
-export function documentTotal(items, optionsByItem, commissionPct, { discountType = "percentage", discountValue = 0, applyFixedDiscount = true } = {}) {
-  const sub = items.reduce((s, it) => s + lineValue(it, optionsByItem[it.id] || []), 0);
-  const withCommission = sub * (1 + num(commissionPct) / 100);
-  const discAmt = discountType === "fixed"
-    ? (applyFixedDiscount ? num(discountValue) : 0)
-    : sub * (num(discountValue) / 100);
-  return Math.round((withCommission - discAmt) * 100) / 100;
-}
+// The formula lives in quotationTotals.js (shared with the serverless MCP tools); re-exported
+// here so existing imports from splitInvoice keep working.
+export { lineValue, documentTotal };
 
 // picks: { [itemId]: qty to move }. Returns what to move and what remains, or an error message.
 export function planSplit({ items, optionsByItem = {}, picks, commissionPct = 0, discountType = "percentage", discountValue = 0 }) {

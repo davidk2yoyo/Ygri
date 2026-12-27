@@ -1,5 +1,9 @@
 {
   "rewrites": [
     { "source": "/((?!api/).*)", "destination": "/index.html" }
-  ]
+  ],
+  "functions": {
+    "api/mcp.js": { "includeFiles": "docs/mcp/**", "maxDuration": 60 },
+    "api/mcp-approve.js": { "includeFiles": "docs/mcp/**", "maxDuration": 60 }
+  }
 }

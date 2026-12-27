@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { sileo } from "sileo";
+import McpConnectionsPanel from "../components/McpConnectionsPanel";
 
 export default function SettingsPage() {
   const [inspectors, setInspectors] = useState([]);
@@ -74,6 +75,11 @@ export default function SettingsPage() {
     <div className="p-6">
       <div className="max-w-5xl mx-auto">
         <h1 className="text-2xl font-semibold text-gray-900 dark:text-white mb-6">Settings</h1>
+
+        {/* External agents (MCP): tokens + approval queue */}
+        <div className="mb-6">
+          <McpConnectionsPanel />
+        </div>
 
         {/* Inspectors Management */}
         <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
