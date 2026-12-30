@@ -339,6 +339,36 @@ export const tools = [
     description: "Change one line of a document (quantity, price, description, supplier, cost, options, price tiers…). Get the item id from get_sales_document. Only the fields you send change; sending options or price_tiers replaces that list. The total is recomputed. Links to purchase orders / packing lists are kept (their own quantities are NOT changed — say so to the user if quantity changed).",
     inputSchema: S.obj({ item_id: S.str("quotation_items.id from get_sales_document"), ...itemProps }, ["item_id"]),
     summarize: (a) => `Editar ítem ${a.item_id}: ${Object.keys(a).filter((k) => k !== "item_id").join(", ")}`,
+    // "Editar ítem RF76-RD Bell (P-2026-14): price 3.15 → 3.30, supplier → Shenzhen Toys"
+    async describe(a, { supabase }) {
+      const { data: item } = await supabase.from("quotation_items").select("*, quotations(quote_number)").eq("id", a.item_id).maybeSingle();
+      if (!item) return null;
+      const fields = Object.keys(a).filter((k) => k !== "item_id");
+      const supplierIds = [item.supplier_id, a.supplier_id].filter(Boolean);
+      const names = {};
+      if (fields.includes("supplier_id") && supplierIds.length) {
+        const { data: sups } = await supabase.from("suppliers").select("id, name").in("id", supplierIds);
+        for (const s of sups || []) names[s.id] = s.name;
+      }
+      const show = (k, v) => {
+        if (v === null || v === undefined || v === "") return "—";
+        if (k === "supplier_id") return names[v] || v;
+        if (Array.isArray(v)) return `${v.length}`;
+        if (typeof v === "object") return "…";
+        const t = String(v);
+        return t.length > 40 ? `${t.slice(0, 40)}…` : t;
+      };
+      const changes = fields.map((k) => {
+        const label = k === "supplier_id" ? "proveedor" : k;
+        if (k === "options" || k === "price_tiers") return `${label} (${Array.isArray(a[k]) ? a[k].length : 0})`;
+        const before = show(k, item[k]);
+        const after = show(k, a[k]);
+        return before === after ? `${label} ${after} (sin cambio)` : `${label} ${before} → ${after}`;
+      });
+      const name = [item.item_number, item.description].filter(Boolean).join(" ").slice(0, 60) || a.item_id;
+      const doc = item.quotations?.quote_number ? ` (${item.quotations.quote_number})` : "";
+      return `Editar ítem ${name}${doc}: ${changes.join(", ")}`;
+    },
     async handler(a, { supabase, user }) {
       const item = must(await supabase.from("quotation_items").select("*").eq("id", a.item_id).maybeSingle(), "load item");
       if (!item) throw new ToolError(`No document item with id ${a.item_id}. Use get_sales_document to see item ids.`);

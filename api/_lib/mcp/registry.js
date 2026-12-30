@@ -8,6 +8,7 @@
 //     inputSchema: { type: "object", … }             — JSON Schema
 //     destructive: true                              — optional: deletes or overwrites data
 //     summarize:   (args) => "…"                     — optional: one line for the approval queue
+//     describe:    async (args, ctx) => "…"         — optional: like summarize but may query (names, before → after); wins over summarize
 //     needsApproval: async (args, ctx) => bool       — optional, write tools: queue THIS call for
 //                                                      approval (e.g. the client can already see it)
 //     handler:     async (args, ctx) => data         — ctx = { supabase, user, token, origin }

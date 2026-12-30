@@ -63,6 +63,10 @@ export default function QuotationForm({ trackId, clientName, projectName, onClos
   const [discountType, setDiscountType] = useState("percentage");
   const [discountValue, setDiscountValue] = useState(0);
   const [items, setItems] = useState([emptyItem()]);
+  const [groupBySupplier, setGroupBySupplier] = useState(() => {
+    try { return localStorage.getItem("ygri.quoteGroupBySupplier") === "1"; } catch { return false; }
+  });
+  const [collapsedGroups, setCollapsedGroups] = useState({});
   const [suppliers, setSuppliers] = useState([]);
   const [catalogItems, setCatalogItems] = useState([]);
   const [catalogModalIdx, setCatalogModalIdx] = useState(null);
@@ -310,6 +314,101 @@ export default function QuotationForm({ trackId, clientName, projectName, onClos
       .sort((a, b) => b.amount - a.amount);
   })();
   const marginColor = totalMarginPct >= 20 ? "text-green-600" : totalMarginPct >= 10 ? "text-amber-600" : "text-red-500";
+
+  // ---------- Group items by supplier (view only: never changes the saved order) ----------
+  const supplierName = (id) => (id ? (suppliers.find(s => s.id === id)?.name || "Unknown supplier") : "No supplier");
+  // Same per-line value as totalAmount (base + options unless all-inclusive) × qty
+  const itemSaleTotal = (it) => {
+    const optionsExtra = it.all_inclusive ? 0 : (it.selectedOptions || []).reduce((s, o) => s + (parseFloat(o.extra_price) || 0), 0);
+    return ((parseFloat(it.price) || 0) + optionsExtra) * (parseInt(it.quantity) || 1);
+  };
+  // Supplier cost in the document currency. A foreign-currency cost without an
+  // exchange rate is flagged instead of being added as if it were the same currency.
+  const itemCostInDoc = (it) => {
+    const raw = parseFloat(it.supplier_price) || 0;
+    if (!raw) return { cost: 0, known: false, missingRate: false };
+    const isFx = it.supplier_currency && it.supplier_currency !== currency;
+    const rate = itemExchangeRate(it);
+    if (isFx && !(rate > 0)) return { cost: 0, known: false, missingRate: true };
+    return { cost: (isFx ? raw / rate : raw) * (parseInt(it.quantity) || 1), known: true, missingRate: false };
+  };
+  // Groups in order of first appearance; items without a supplier go last
+  const supplierGroupOrder = (list) => {
+    const order = [];
+    list.forEach(it => { const k = it.supplier_id || "__none__"; if (!order.includes(k)) order.push(k); });
+    return [...order.filter(k => k !== "__none__"), ...order.filter(k => k === "__none__")];
+  };
+  const supplierGroups = supplierGroupOrder(items).map(key => {
+    const entries = items.map((item, idx) => ({ item, idx })).filter(e => (e.item.supplier_id || "__none__") === key);
+    let sale = 0, cost = 0, saleWithCost = 0, noCost = 0, missingRate = 0;
+    entries.forEach(({ item }) => {
+      const s = itemSaleTotal(item);
+      const c = itemCostInDoc(item);
+      sale += s;
+      if (c.known) { cost += c.cost; saleWithCost += s; }
+      else if (c.missingRate) missingRate++;
+      else noCost++;
+    });
+    const marginPct = saleWithCost > 0 && cost > 0 ? ((saleWithCost - cost) / saleWithCost) * 100 : null;
+    return { key, name: key === "__none__" ? "No supplier" : supplierName(key), entries, sale, cost, marginPct, noCost, missingRate };
+  });
+  const isGrouped = groupBySupplier && type === "product";
+  const toggleGroupBySupplier = () => {
+    setGroupBySupplier(v => {
+      try { localStorage.setItem("ygri.quoteGroupBySupplier", v ? "0" : "1"); } catch { /* ignore */ }
+      return !v;
+    });
+  };
+  const toggleGroupCollapsed = (key) => setCollapsedGroups(prev => ({ ...prev, [key]: !prev[key] }));
+  // Changes the real order (what the PDF shows) so items of the same supplier sit together
+  const sortItemsBySupplier = () => {
+    setItems(prev => {
+      const order = supplierGroupOrder(prev);
+      return order.flatMap(k => prev.filter(it => (it.supplier_id || "__none__") === k));
+    });
+    sileo.success({ title: "Items sorted by supplier", description: "Save the document to keep this order." });
+  };
+  const renderItemList = (renderItem) => {
+    if (!isGrouped) return items.map(renderItem);
+    return supplierGroups.map(g => {
+      const collapsed = !!collapsedGroups[g.key];
+      const mCls = g.marginPct == null ? "" : g.marginPct >= 20 ? "bg-green-100 text-green-700" : g.marginPct >= 10 ? "bg-amber-100 text-amber-700" : "bg-red-100 text-red-600";
+      const fmt = (n) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      return (
+        <div key={g.key} className="space-y-3">
+          <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 rounded-lg border ${g.key === "__none__" ? "border-amber-200 bg-amber-50 dark:bg-amber-900/10 dark:border-amber-800" : "border-primary/20 bg-primary/5"}`}>
+            <button type="button" onClick={() => toggleGroupCollapsed(g.key)} className="flex items-center gap-2 min-w-0 text-left">
+              <svg className={`w-4 h-4 shrink-0 text-bgray-500 transition-transform ${collapsed ? "-rotate-90" : ""}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+              </svg>
+              <span className="text-sm font-bold text-darkblack-700 dark:text-white truncate">{g.name}</span>
+              <span className="text-xs text-bgray-500 shrink-0">{g.entries.length} item{g.entries.length !== 1 ? "s" : ""}</span>
+            </button>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 ml-auto text-xs">
+              <span className="text-bgray-500">Sale <span className="font-semibold text-primary">{currency} {fmt(g.sale)}</span></span>
+              {g.cost > 0 && <span className="text-bgray-500">Cost <span className="font-semibold text-darkblack-700 dark:text-white">{currency} {fmt(g.cost)}</span></span>}
+              {g.marginPct != null && <span className={`font-bold px-1.5 py-0.5 rounded-full ${mCls}`} title="Margin on the items that have a supplier cost">{Math.round(g.marginPct)}%</span>}
+              {g.noCost > 0 && g.key !== "__none__" && <span className="text-bgray-400">{g.noCost} without cost</span>}
+              {g.missingRate > 0 && <span className="text-amber-600" title="Supplier cost in another currency with no exchange rate: not included in the cost">{g.missingRate} without exchange rate</span>}
+              {g.key === "__none__" && <span className="text-amber-700 dark:text-amber-400">Assign a supplier before creating purchase orders</span>}
+              {savedQuotation && g.key !== "__none__" && (
+                <button
+                  type="button"
+                  onClick={() => goToSupplierPayment(g.key)}
+                  disabled={payingSupplierId === g.key}
+                  title="Open (or create) this supplier's purchase order for this document"
+                  className="text-primary hover:underline font-semibold disabled:opacity-50 whitespace-nowrap"
+                >
+                  {payingSupplierId === g.key ? "Opening..." : "Purchase order →"}
+                </button>
+              )}
+            </div>
+          </div>
+          {!collapsed && g.entries.map(({ item, idx }) => renderItem(item, idx))}
+        </div>
+      );
+    });
+  };
 
   // Jump to (or create) the Purchase Order for this supplier's items on this
   // quotation, so payments can be registered without duplicating that flow
@@ -1249,7 +1348,25 @@ export default function QuotationForm({ trackId, clientName, projectName, onClos
       {/* Line Items */}
       <div>
         <div className="flex items-center justify-between mb-3">
-          <h4 className="text-sm font-bold text-darkblack-700 dark:text-white uppercase tracking-wide">Items</h4>
+          <div className="flex items-center gap-3 flex-wrap">
+            <h4 className="text-sm font-bold text-darkblack-700 dark:text-white uppercase tracking-wide">Items</h4>
+            {type === "product" && items.length > 1 && (
+              <>
+                <label className="flex items-center gap-1.5 text-xs text-bgray-600 dark:text-bgray-300 cursor-pointer select-none" title="Show the items in sections by supplier, with sale, cost and margin per supplier. View only: the document order doesn't change.">
+                  <input type="checkbox" checked={groupBySupplier} onChange={toggleGroupBySupplier} className="accent-primary" />
+                  Group by supplier
+                </label>
+                <button
+                  type="button"
+                  onClick={sortItemsBySupplier}
+                  title="Reorder the items so each supplier's items are together (this is the order the PDF shows). Save to keep it."
+                  className="text-xs text-bgray-500 hover:text-primary font-semibold transition"
+                >
+                  Sort by supplier
+                </button>
+              </>
+            )}
+          </div>
           <div className="flex items-center gap-2">
             <button
               onClick={() => setShowAIImporter(true)}
@@ -1304,7 +1421,7 @@ export default function QuotationForm({ trackId, clientName, projectName, onClos
         </div>
 
         <div className="space-y-4">
-          {items.map((item, idx) => (
+          {renderItemList((item, idx) => (
             <div key={item.tempId} className="border border-bgray-200 dark:border-darkblack-400 rounded-xl p-4 bg-bgray-50 dark:bg-darkblack-500 relative">
               {/* Compact row: always visible. Expand for the full editor. */}
               {(() => {
@@ -1344,6 +1461,11 @@ export default function QuotationForm({ trackId, clientName, projectName, onClos
                       <span className="block text-[11px] font-mono text-bgray-500 truncate">{item.item_number || "No item #"}</span>
                       <span className="block text-sm text-darkblack-700 dark:text-white truncate">{item.description || <span className="text-bgray-400">New item — click to edit</span>}</span>
                     </button>
+                    {!isGrouped && type === "product" && item.supplier_id && (
+                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-bgray-100 dark:bg-darkblack-400 text-bgray-600 dark:text-bgray-300 shrink-0 max-w-[140px] truncate" title={`Supplier: ${supplierName(item.supplier_id)}`}>
+                        {supplierName(item.supplier_id)}
+                      </span>
+                    )}
                     {optCount > 0 && (
                       <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-700 shrink-0">{optCount} opt.</span>
                     )}
@@ -1378,12 +1500,17 @@ export default function QuotationForm({ trackId, clientName, projectName, onClos
                       <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${mCls}`} title="Margin">{Math.round(mPct)}%</span>
                     )}
                     <div className="flex items-center gap-0.5 shrink-0">
-                      <button onClick={() => moveItem(idx, -1)} disabled={idx === 0} title="Move up" className="p-1 rounded text-bgray-400 hover:text-primary hover:bg-bgray-100 dark:hover:bg-darkblack-400 disabled:opacity-25 disabled:pointer-events-none transition">
-                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 15l7-7 7 7" /></svg>
-                      </button>
-                      <button onClick={() => moveItem(idx, 1)} disabled={idx === items.length - 1} title="Move down" className="p-1 rounded text-bgray-400 hover:text-primary hover:bg-bgray-100 dark:hover:bg-darkblack-400 disabled:opacity-25 disabled:pointer-events-none transition">
-                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
-                      </button>
+                      {/* Reordering is hidden while grouped: "up" inside a supplier section wouldn't match the real (PDF) order */}
+                      {!isGrouped && (
+                        <>
+                          <button onClick={() => moveItem(idx, -1)} disabled={idx === 0} title="Move up" className="p-1 rounded text-bgray-400 hover:text-primary hover:bg-bgray-100 dark:hover:bg-darkblack-400 disabled:opacity-25 disabled:pointer-events-none transition">
+                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 15l7-7 7 7" /></svg>
+                          </button>
+                          <button onClick={() => moveItem(idx, 1)} disabled={idx === items.length - 1} title="Move down" className="p-1 rounded text-bgray-400 hover:text-primary hover:bg-bgray-100 dark:hover:bg-darkblack-400 disabled:opacity-25 disabled:pointer-events-none transition">
+                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
+                          </button>
+                        </>
+                      )}
                       {items.length > 1 && (
                         <button onClick={() => removeItem(idx)} title="Remove item" className="p-1 rounded text-bgray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition">
                           <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>

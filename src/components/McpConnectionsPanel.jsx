@@ -40,6 +40,8 @@ export default function McpConnectionsPanel() {
   const [form, setForm] = useState({ name: "", scope: "write", allToolsets: true, toolsets: [], expiresDays: "" });
   const [newToken, setNewToken] = useState(null);
   const [busyId, setBusyId] = useState(null);
+  const [selected, setSelected] = useState(() => new Set());
+  const [bulk, setBulk] = useState(null); // { decision, done, total } while a bulk run is going
 
   const endpoint = `${window.location.origin}/api/mcp`;
 
@@ -48,11 +50,13 @@ export default function McpConnectionsPanel() {
     const [t, p, r] = await Promise.all([
       supabase.from("mcp_tokens").select("id, name, token_prefix, scope, toolsets, last_used_at, expires_at, revoked_at, created_at").order("created_at", { ascending: false }),
       supabase.from("mcp_pending_actions").select("*").eq("status", "pending").order("created_at"),
-      supabase.from("mcp_pending_actions").select("id, tool, summary, status, error, decided_at, token_name").neq("status", "pending").order("decided_at", { ascending: false, nullsFirst: false }).limit(10),
+      supabase.from("mcp_pending_actions").select("id, tool, summary, status, error, decided_at, token_name").neq("status", "pending").order("decided_at", { ascending: false, nullsFirst: false }).limit(30),
     ]);
     if (t.error) sileo.error({ title: "No se pudieron cargar los tokens", description: `${t.error.message}. ¿Ya se corrió la migración 2026-12-25_supabase-mcp.sql?` });
     setTokens(t.data || []);
     setPending(p.data || []);
+    // keep only selections that are still pending
+    setSelected((prev) => new Set([...prev].filter((id) => (p.data || []).some((a) => a.id === id))));
     setRecent(r.data || []);
     setLoading(false);
   }, []);
@@ -92,17 +96,62 @@ export default function McpConnectionsPanel() {
     else { sileo.success({ title: "Token revocado" }); load(); }
   };
 
+  // One call to /api/mcp-approve. Returns { status, error } or throws.
+  const sendDecision = async (id, decision) => {
+    const { data: { session } } = await supabase.auth.getSession();
+    const res = await fetch("/api/mcp-approve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
+      body: JSON.stringify({ id, decision }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+    return data;
+  };
+
+  // Approve / reject several actions one by one, in the order the agent asked for them
+  // (a later change can depend on an earlier one). One failure doesn't stop the rest.
+  const decideMany = async (decision) => {
+    const list = pending.filter((a) => selected.has(a.id));
+    if (!list.length) return;
+    const verb = decision === "approve" ? "Aprobar y ejecutar" : "Rechazar";
+    if (!window.confirm(`¿${verb} ${list.length} acción${list.length !== 1 ? "es" : ""}?`)) return;
+    let executed = 0, rejected = 0;
+    const failed = [];
+    setBulk({ decision, done: 0, total: list.length });
+    for (let i = 0; i < list.length; i++) {
+      try {
+        const data = await sendDecision(list[i].id, decision);
+        if (data.status === "executed") executed++;
+        else if (data.status === "failed") failed.push(`${list[i].summary || list[i].tool}: ${data.error}`);
+        else rejected++;
+      } catch (err) {
+        failed.push(`${list[i].summary || list[i].tool}: ${err.message}`);
+      }
+      setBulk({ decision, done: i + 1, total: list.length });
+    }
+    setBulk(null);
+    setSelected(new Set());
+    if (failed.length) {
+      sileo.error({ title: `${failed.length} no se pudieron ejecutar`, description: failed.slice(0, 3).join(" · ") + (failed.length > 3 ? " · …(ver 'Decididas recientemente')" : "") });
+    }
+    if (executed) sileo.success({ title: `${executed} aprobada${executed !== 1 ? "s" : ""} y ejecutada${executed !== 1 ? "s" : ""}` });
+    if (rejected) sileo.success({ title: `${rejected} rechazada${rejected !== 1 ? "s" : ""}` });
+    load();
+  };
+
+  const toggleSelected = (id) => setSelected((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const allSelected = pending.length > 0 && pending.every((a) => selected.has(a.id));
+  const toggleAll = () => setSelected(allSelected ? new Set() : new Set(pending.map((a) => a.id)));
+
   const decide = async (action, decision) => {
     setBusyId(action.id);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const res = await fetch("/api/mcp-approve", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
-        body: JSON.stringify({ id: action.id, decision }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+      const data = await sendDecision(action.id, decision);
       if (data.status === "executed") sileo.success({ title: "Aprobada y ejecutada", description: action.summary });
       else if (data.status === "failed") sileo.error({ title: "Se aprobó pero falló", description: data.error });
       else sileo.success({ title: "Rechazada" });
@@ -129,9 +178,27 @@ export default function McpConnectionsPanel() {
         ) : pending.length === 0 ? (
           <div className="p-6 text-center text-gray-500 text-sm">No hay acciones pendientes.</div>
         ) : (
+          <>
+          <div className="px-4 py-3 flex flex-wrap items-center gap-3 bg-gray-50 dark:bg-gray-900/40 border-b border-gray-200 dark:border-gray-700">
+            <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 cursor-pointer select-none">
+              <input type="checkbox" checked={allSelected} onChange={toggleAll} disabled={!!bulk} className="w-4 h-4 accent-blue-600" />
+              Seleccionar todas ({pending.length})
+            </label>
+            {bulk ? (
+              <span className="text-sm text-gray-600 dark:text-gray-400 ml-auto">
+                {bulk.decision === "approve" ? "Aprobando" : "Rechazando"} {bulk.done}/{bulk.total}… no cierres esta página
+              </span>
+            ) : selected.size > 0 && (
+              <div className="flex gap-2 ml-auto">
+                <button onClick={() => decideMany("approve")} className="px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-lg text-xs font-medium">Aprobar seleccionadas ({selected.size})</button>
+                <button onClick={() => decideMany("reject")} className="px-3 py-1.5 text-red-600 border border-red-200 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg text-xs font-medium">Rechazar seleccionadas ({selected.size})</button>
+              </div>
+            )}
+          </div>
           <ul className="divide-y divide-gray-200 dark:divide-gray-700">
             {pending.map((a) => (
               <li key={a.id} className="p-4 flex flex-col md:flex-row md:items-start gap-3">
+                <input type="checkbox" checked={selected.has(a.id)} onChange={() => toggleSelected(a.id)} disabled={!!bulk} className="w-4 h-4 mt-1 accent-blue-600 shrink-0" aria-label="Seleccionar" />
                 <div className="flex-1 min-w-0">
                   <p className="font-medium text-gray-900 dark:text-white">{a.summary || a.tool}</p>
                   <p className="text-xs text-gray-500 mt-0.5">{a.tool} · {a.token_name || "agente"} · {fmt(a.created_at)}</p>
@@ -142,12 +209,13 @@ export default function McpConnectionsPanel() {
                   </details>
                 </div>
                 <div className="flex gap-2 shrink-0">
-                  <button disabled={busyId === a.id} onClick={() => decide(a, "approve")} className="px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-lg text-xs font-medium disabled:opacity-50">Aprobar</button>
-                  <button disabled={busyId === a.id} onClick={() => decide(a, "reject")} className="px-3 py-1.5 text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg text-xs font-medium disabled:opacity-50">Rechazar</button>
+                  <button disabled={busyId === a.id || !!bulk} onClick={() => decide(a, "approve")} className="px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-lg text-xs font-medium disabled:opacity-50">Aprobar</button>
+                  <button disabled={busyId === a.id || !!bulk} onClick={() => decide(a, "reject")} className="px-3 py-1.5 text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg text-xs font-medium disabled:opacity-50">Rechazar</button>
                 </div>
               </li>
             ))}
           </ul>
+          </>
         )}
         {recent.length > 0 && (
           <details className="px-6 py-3 border-t border-gray-200 dark:border-gray-700">

@@ -38,9 +38,16 @@ async function queueForApproval(tool, args, ctx) {
   const { reason, ...rest } = args || {};
   let summary = tool.title;
   try {
+    // describe(args, ctx) may look things up (names, current values) so the approver sees
+    // what changes; summarize(args) is the synchronous fallback.
     if (tool.summarize) summary = tool.summarize(rest) || summary;
   } catch {
     // a summary is a nicety — never fail the call over it
+  }
+  try {
+    if (tool.describe) summary = (await tool.describe(rest, ctx)) || summary;
+  } catch {
+    // keep the summarize() line
   }
   const { data, error } = await ctx.supabase
     .from("mcp_pending_actions")
